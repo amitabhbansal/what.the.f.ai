@@ -1063,12 +1063,35 @@ def finish(spec_path):
 
 
 # ─────────── janitor: delete a reel's mp4 → all its working data goes too ───────────
+KIT_DAYS = 30
+
+
+def keep_kit(slug):
+    """Carousel kit: compressed stills (+ the spec, which stays in specs/) kept KIT_DAYS after a reel is deleted, so a
+    carousel can still be made if the posted reel turns out to be a top performer."""
+    g = gen_dir(slug)
+    stills = sorted(g.glob("[0-9][0-9].png"))
+    if not stills or not (ROOT / "specs" / f"{slug}.json").exists():
+        return False
+    kit = g / "kit"
+    kit.mkdir(exist_ok=True)
+    for f in stills:
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(f), "-vf", "scale='min(1600,iw)':-2",
+                        "-q:v", "3", str(kit / f"{f.stem}.jpg")], capture_output=True)
+    (kit / "KEEP_UNTIL").write_text(str(datetime.date.today() + datetime.timedelta(days=KIT_DAYS)))
+    for f in g.iterdir():
+        if f.name != "kit":
+            shutil.rmtree(f, ignore_errors=True) if f.is_dir() else f.unlink()
+    return True
+
+
 def purge(slug):
     if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", slug):
         return []
     gone = []
     progress_done(slug)
-    targets = [ROOT / "projects" / slug, gen_dir(slug), ROOT / "specs" / f"{slug}.json"]
+    kit = keep_kit(slug)
+    targets = [ROOT / "projects" / slug] + ([] if kit else [gen_dir(slug), ROOT / "specs" / f"{slug}.json"])
     targets += [Q / d / f"{slug}{ext}" for d in ("done", "failed") for ext in (".json", ".errors.txt")]
     targets += (list(OUT.glob(f"*/{slug}.txt")) + list(OUT.glob(f"*/{slug}.sheet.jpg")) + list(OUT.glob(f"*/{slug}.cover.jpg"))
                 + list(OUT.glob(f"*/{slug}.carousel")) + list(OUT.glob(f"*/{slug}.carousel.txt"))
@@ -1117,6 +1140,13 @@ def janitor():
     """For every finished reel whose .mp4 the user deleted, remove its project, images, clips and metadata.
     The history line stays (marked deleted) so the brain never repeats that topic."""
     rotate_logs()
+    today = str(datetime.date.today())
+    for keep in ROOT.glob("assets/gen/*/kit/KEEP_UNTIL"):
+        if keep.read_text().strip() < today:
+            slug = keep.parent.parent.name
+            shutil.rmtree(keep.parent.parent, ignore_errors=True)
+            (ROOT / "specs" / f"{slug}.json").unlink(missing_ok=True)
+            log(f"🧹 {slug}: 30-day carousel kit expired → removed")
     if not HIST.exists():
         return 0
     rows = [json.loads(l) for l in HIST.read_text().splitlines() if l.strip()]
@@ -1604,10 +1634,13 @@ def make_carousel(slug):
     """On demand (owner's button / best performers): build the carousel twin of a finished reel."""
     import carousel
     mp4 = next(OUT.glob(f"*/{slug}.mp4"), None)
+    h = next((x for x in reversed(history()) if x.get("slug") == slug), {})
+    day = mp4.parent if mp4 else OUT / str(h.get("date", datetime.date.today()))
     sp = ROOT / "specs" / f"{slug}.json"
-    if not mp4 or not sp.exists():
-        return False, "Reel or its spec not found"
-    slides = carousel.build(json.loads(sp.read_text()), gen_dir(slug), mp4.parent)
+    if not sp.exists() or not gen_dir(slug).exists():
+        return False, "No pictures/spec left for this reel (carousel kits are kept 30 days after deleting a reel)"
+    day.mkdir(parents=True, exist_ok=True)
+    slides = carousel.build(json.loads(sp.read_text()), gen_dir(slug), day)
     log(f"  🎠 {slug}: carousel with {len(slides)} slides (on demand)")
     return True, f"Carousel ready ({len(slides)} slides)"
 

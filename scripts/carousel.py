@@ -264,7 +264,7 @@ def _safe_open(path: Path) -> Image.Image | None:
 
 def _find_scene_dir(gen_dir: Path, slug: str) -> Path:
     gen_dir = Path(gen_dir)
-    if (gen_dir / "00.png").exists():
+    if (gen_dir / "00.png").exists() or (gen_dir / "kit").exists():
         return gen_dir
     if (gen_dir / slug / "00.png").exists():
         return gen_dir / slug
@@ -272,7 +272,9 @@ def _find_scene_dir(gen_dir: Path, slug: str) -> Path:
 
 
 def _scene_image_path(scene_dir: Path, index: int) -> Path:
-    return scene_dir / f"{index:02d}.png"
+    png = scene_dir / f"{index:02d}.png"
+    kit = scene_dir / "kit" / f"{index:02d}.jpg"  # compressed stills kept 30 days after a reel is deleted
+    return png if png.exists() or not kit.exists() else kit
 
 
 def _load_logo(brand: dict, key: str, size: int) -> Image.Image | None:
