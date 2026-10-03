@@ -56,6 +56,9 @@ PHASE_LABELS = {
     "video": "Footage", "build": "Build", "render": "Render",
 }
 _CACHE = {"sys": (0, {}), "ollama": (0, {}), "health": (0, {})}
+BRAIN = ROOT / "factory" / "brain"
+BRAND_PLAN = BRAIN / "brand.json"
+GENRES_FILE = getattr(fx, "GENRES_FILE", BRAIN / "genres.json")
 
 CSS = r"""
 :root{color-scheme:dark;--bg:#0b0d12;--bg2:#10141d;--card:#141925;--card2:#111722;--line:#283244;--line2:#354257;--text:#f5f7fb;--muted:#98a3b6;--yellow:#ffd400;--cyan:#3ad6ff;--green:#77e39b;--red:#ff6b7a;--orange:#ffb86b;--shadow:0 24px 80px rgba(0,0,0,.35);--r:22px}
@@ -100,10 +103,13 @@ function maybeScrollReview(){if(location.hash==='#review' && S.activeTab==='home
 async function state(force=false){let r,j; try{r=await fetch('/api/state',{cache:'no-store'}); j=await r.json()}catch(e){return} if(!r.ok) return; for(const [id,sec] of Object.entries(j.sections)) patch(id,sec.html,sec.sig,force||id==='topbar-dynamic'||id==='hero'||id==='activity-log'); updateCounts(j.counts||{}); for(const [id,v] of Object.entries(j.scenes||{})){const el=document.getElementById(id); if(!el) continue; const busy=editingWithin(el)||el.dataset.busy==='1'; if(el.dataset.v!==v&&!busy) refreshScene(el);}}
 async function refreshScene(el){if(!el) return; try{const r=await fetch(`/frag/scene?slug=${encodeURIComponent(el.dataset.slug)}&idx=${el.dataset.idx}`,{cache:'no-store'}); if(!r.ok) return; const j=await r.json(); const tmp=document.createElement('div'); tmp.innerHTML=j.html; el.replaceWith(tmp.firstElementChild); const c=document.getElementById('cnt-'+CSS.escape(el.dataset.slug)); if(c) c.textContent=`${j.ok}/${j.total} images approved`;}catch(e){}}
 function closeCarousel(){const m=$('#carousel-modal'); if(m){m.hidden=true; $('#carousel-track')?.replaceChildren();}}
-function updateCarouselCounter(){const t=$('#carousel-track'),c=$('#carousel-counter'); if(!t||!c||!t.children.length) return; const i=Math.round(t.scrollLeft/Math.max(1,t.clientWidth)); c.textContent=`${Math.min(t.children.length,i+1)}/${t.children.length}`;}
-function openCarousel(btn){let slides=[]; try{slides=JSON.parse(btn.dataset.slides||'[]')}catch(e){} if(!slides.length) return; const m=$('#carousel-modal'),t=$('#carousel-track'),title=$('#carousel-title'); if(!m||!t) return; title.textContent=btn.dataset.title||'Carousel'; t.replaceChildren(); slides.forEach((s,i)=>{const fig=document.createElement('figure'); fig.className='carousel-slide'; const img=document.createElement('img'); img.loading=i?'lazy':'eager'; img.alt=s.name||`Slide ${i+1}`; img.src=s.url; const cap=document.createElement('figcaption'); const a=document.createElement('a'); a.href=s.url; a.download=s.name||''; a.textContent=`Download ${s.name||'slide'}`; cap.append(`${i+1}. `,a); fig.append(img,cap); t.append(fig);}); t.onscroll=()=>requestAnimationFrame(updateCarouselCounter); m.hidden=false; t.scrollLeft=0; updateCarouselCounter();}
-document.addEventListener('keydown',e=>{if(e.key==='Escape') closeCarousel();});
-document.addEventListener('click',e=>{if(e.target.id==='carousel-modal'||e.target.closest('[data-carousel-close]')){closeCarousel();return} const step=e.target.closest('[data-carousel-step]'); if(step){const t=$('#carousel-track'); if(t) t.scrollBy({left:Number(step.dataset.carouselStep||1)*t.clientWidth,behavior:'smooth'}); return} const car=e.target.closest('[data-carousel]'); if(car){openCarousel(car);return} const tab=e.target.closest('[data-tab]'); if(tab){S.activeTab=normTab(tab.dataset.tab); localStorage.setItem('factoryTab',S.activeTab); hydrateTabs(); if(tab.dataset.jump==='review'){history.replaceState(null,'','#review'); maybeScrollReview()} else if(tab.tagName==='BUTTON'){history.replaceState(null,' ',location.pathname)} return} const copy=e.target.closest('[data-copy]'); if(copy&&!copy.disabled){navigator.clipboard.writeText(copy.dataset.copy||'').then(()=>toast(copy.dataset.copyLabel||'Copied')).catch(()=>toast('Could not copy',false)); return} const play=e.target.closest('[data-video]'); if(play){const v=document.createElement('video'); v.controls=true; v.autoplay=true; v.preload='metadata'; v.src=play.dataset.video; play.replaceWith(v); v.play().catch(()=>{});}});
+function updateCarouselCounter(){const t=$('#carousel-track'),c=$('#carousel-counter'); if(!t||!c||!t.children.length) return; c.textContent=`${(S.car||0)+1}/${t.children.length}`;}
+function showSlide(i){const t=$('#carousel-track'); if(!t||!t.children.length) return; const n=t.children.length; S.car=Math.max(0,Math.min(n-1,i)); [...t.children].forEach((f,k)=>f.classList.toggle('on',k===S.car)); $('.carousel-arrow.prev')?.toggleAttribute('disabled',S.car===0); $('.carousel-arrow.next')?.toggleAttribute('disabled',S.car===n-1); updateCarouselCounter();}
+function carouselGo(d){showSlide((S.car||0)+d)}
+(()=>{let x0=null; document.addEventListener('touchstart',e=>{if(e.target.closest('#carousel-track')) x0=e.touches[0].clientX},{passive:true}); document.addEventListener('touchend',e=>{if(x0===null) return; const dx=e.changedTouches[0].clientX-x0; x0=null; if(Math.abs(dx)>40) carouselGo(dx<0?1:-1)},{passive:true});})();
+function openCarousel(btn){let slides=[]; try{slides=JSON.parse(btn.dataset.slides||'[]')}catch(e){} if(!slides.length) return; const m=$('#carousel-modal'),t=$('#carousel-track'),title=$('#carousel-title'); if(!m||!t) return; title.textContent=btn.dataset.title||'Carousel'; t.replaceChildren(); slides.forEach((s,i)=>{const fig=document.createElement('figure'); fig.className='carousel-slide'; const img=document.createElement('img'); img.loading='eager'; img.decoding='async'; img.alt=s.name||`Slide ${i+1}`; img.src=s.url; const cap=document.createElement('figcaption'); const a=document.createElement('a'); a.href=s.url; a.download=s.name||''; a.textContent=`Download ${s.name||'slide'}`; cap.append(`${i+1}. `,a); fig.append(img,cap); t.append(fig);}); m.hidden=false; showSlide(0);}
+document.addEventListener('keydown',e=>{if(!$('#carousel-modal')?.hidden){if(e.key==='ArrowRight'){carouselGo(1);return} if(e.key==='ArrowLeft'){carouselGo(-1);return}} if(e.key==='Escape') closeCarousel();});
+document.addEventListener('click',e=>{if(e.target.id==='carousel-modal'||e.target.closest('[data-carousel-close]')){closeCarousel();return} const step=e.target.closest('[data-carousel-step]'); if(step){carouselGo(Number(step.dataset.carouselStep||1)); return} const car=e.target.closest('[data-carousel]'); if(car){openCarousel(car);return} const tab=e.target.closest('[data-tab]'); if(tab){S.activeTab=normTab(tab.dataset.tab); localStorage.setItem('factoryTab',S.activeTab); hydrateTabs(); if(tab.dataset.jump==='review'){history.replaceState(null,'','#review'); maybeScrollReview()} else if(tab.tagName==='BUTTON'){history.replaceState(null,' ',location.pathname)} return} const copy=e.target.closest('[data-copy]'); if(copy&&!copy.disabled){navigator.clipboard.writeText(copy.dataset.copy||'').then(()=>toast(copy.dataset.copyLabel||'Copied')).catch(()=>toast('Could not copy',false)); return} const play=e.target.closest('[data-video]'); if(play){const v=document.createElement('video'); v.controls=true; v.autoplay=true; v.preload='metadata'; v.src=play.dataset.video; play.replaceWith(v); v.play().catch(()=>{});}});
 document.addEventListener('input',e=>{if(e.target.id==='log-filter') applyLogFilter();});
 window.addEventListener('hashchange',()=>{if(location.hash==='#review'){S.activeTab='home'; hydrateTabs(); maybeScrollReview();}});
 function applyLogFilter(){const q=($('#log-filter')?.value||'').toLowerCase(); $$('.log-line').forEach(l=>{l.style.display=!q||l.textContent.toLowerCase().includes(q)?'':'none'});}
@@ -619,6 +625,143 @@ def insights_rows():
     return rows
 
 
+def avg(values):
+    vals = [float(v) for v in values if v is not None]
+    return (sum(vals) / len(vals)) if vals else None
+
+
+def median(values):
+    vals = sorted(float(v or 0) for v in values)
+    if not vals:
+        return None
+    mid = len(vals) // 2
+    return vals[mid] if len(vals) % 2 else (vals[mid - 1] + vals[mid]) / 2
+
+
+def brand_plan():
+    d = read_json(BRAND_PLAN, {"pillars": {}})
+    return d if isinstance(d, dict) else {"pillars": {}}
+
+
+def genre_ideas_doc():
+    d = read_json(fx.GENRE_IDEAS, {"ideas": []})
+    return d if isinstance(d, dict) else {"ideas": []}
+
+
+def genre_model():
+    genres = [g for g in fx.genres() if isinstance(g, dict)]
+    by_id = {g.get("id"): g for g in genres if g.get("id")}
+    hist = [h for h in fx.history() if h.get("genre") in by_id]
+    made = {gid: 0 for gid in by_id}
+    pillar_counts = {}
+    for h in hist:
+        gid = h.get("genre")
+        made[gid] = made.get(gid, 0) + 1
+        pillar = by_id.get(gid, {}).get("pillar") or "Other"
+        pillar_counts[pillar] = pillar_counts.get(pillar, 0) + 1
+    measured = {gid: [] for gid in by_id}
+    for r in insights_rows():
+        gid = r.get("genre")
+        if gid in measured:
+            measured[gid].append(r)
+    stats = {}
+    for gid, rows in measured.items():
+        stats[gid] = {
+            "reels": made.get(gid, 0),
+            "measured": len(rows),
+            "avg_views": avg([r.get("views") for r in rows]) if rows else None,
+            "avg_watch": avg([r.get("avg_watch") for r in rows]) if rows else None,
+            "avg_skip": avg([r.get("skip") for r in rows if r.get("skip") is not None]) if rows else None,
+            "shares": sum(int(r.get("shares") or 0) for r in rows),
+            "saves": sum(int(r.get("saves") or 0) for r in rows),
+        }
+    return genres, stats, pillar_counts, max(1, len(hist))
+
+
+def top_performer_slugs():
+    rows = [r for r in insights_rows() if r.get("genre") and r.get("genre") != "?"]
+    if len(rows) < 3:
+        return set()
+    med = median([r.get("views") or 0 for r in rows])
+    if not med or med <= 0:
+        return set()
+    return {r["slug"] for r in rows if (r.get("views") or 0) >= 1.5 * med}
+
+
+def metric_cell(label, value):
+    return f'<div class="genre-stat"><b>{E(value)}</b><span>{E(label)}</span></div>'
+
+
+def render_genres():
+    genres, stats, pillar_counts, hist_total = genre_model()
+    targets = (brand_plan().get("pillars") or {}) if isinstance(brand_plan().get("pillars"), dict) else {}
+    groups = {}
+    for g in genres:
+        groups.setdefault(g.get("pillar") or "Other", []).append(g)
+    active = sum(1 for g in genres if g.get("enabled", True))
+    with_views = [(g, stats.get(g.get("id"), {}).get("avg_views")) for g in genres if stats.get(g.get("id"), {}).get("avg_views") is not None]
+    best = max(with_views, key=lambda x: x[1], default=None)
+    best_label = f'{best[0].get("name", best[0].get("id"))} · {best[1]:.0f} avg views' if best else "—"
+    summary = (
+        '<div class="genre-summary">'
+        + metric_cell("active genres", f"{active}/{len(genres)}")
+        + metric_cell("best by avg views", best_label)
+        + '<div class="genre-help">Switch genres off to stop new ideas using them.</div></div>'
+    )
+    ordered = list(targets) + sorted(p for p in groups if p not in targets)
+    pillar_html = []
+    for pillar in ordered:
+        rows = groups.get(pillar, [])
+        if not rows:
+            continue
+        target = fmt_pct(targets.get(pillar)) if pillar in targets else "—"
+        actual = fmt_pct(pillar_counts.get(pillar, 0) / hist_total)
+        def sort_key(g):
+            st = stats.get(g.get("id"), {})
+            return (st.get("avg_views") if st.get("avg_views") is not None else -1, st.get("reels", 0), g.get("name", ""))
+        cards = []
+        for g in sorted(rows, key=sort_key, reverse=True):
+            gid = g.get("id", "")
+            st = stats.get(gid, {})
+            enabled = g.get("enabled", True)
+            avg_views = "—" if st.get("avg_views") is None else f'{st["avg_views"]:.0f}'
+            avg_watch = "—" if st.get("avg_watch") is None else f'{st["avg_watch"]:.1f}s'
+            avg_skip = "—" if st.get("avg_skip") is None else f'{st["avg_skip"]:.1f}%'
+            toggle = pform("genre-toggle", {"gid": gid, "on": "0" if enabled else "1"}, "ON" if enabled else "OFF", f'toggle {"on" if enabled else "off"}', disabled=enabled and active <= 1)
+            note = '<div class="genre-note">new ideas won’t use this genre</div>' if not enabled else ""
+            cards.append(
+                f'<div class="genre-row {"off" if not enabled else ""}"><div class="genre-main"><div class="genre-title"><b>{E(g.get("name", gid))}</b><span class="badge">{E(gid)}</span></div>'
+                f'<div class="genre-examples">{E(str(g.get("examples") or ""))}</div>{note}</div>'
+                f'<div class="genre-metrics">'
+                + metric_cell("reels made", str(st.get("reels", 0)))
+                + metric_cell("posted + measured", str(st.get("measured", 0)))
+                + metric_cell("avg views", avg_views)
+                + metric_cell("avg watch", avg_watch)
+                + metric_cell("avg skip", avg_skip)
+                + metric_cell("shares / saves", f'{st.get("shares", 0)} / {st.get("saves", 0)}')
+                + f'</div><div class="genre-switch">{toggle}</div></div>'
+            )
+        pillar_html.append(f'<div class="card pillar-card"><div class="pillar-head"><div><h3>{E(pillar.replace("-", " ").title())}</h3><p class="tiny muted">Target {target} · actual {actual} of reels made</p></div><span class="badge">{pillar_counts.get(pillar, 0)} made</span></div><div class="genre-list">{"".join(cards)}</div></div>')
+
+    ideas = [x for x in genre_ideas_doc().get("ideas", []) if isinstance(x, dict)]
+    suggested = [x for x in ideas if x.get("status", "suggested") == "suggested"]
+    decided = [x for x in ideas if x.get("status") in ("approved", "rejected")]
+    idea_cards = []
+    for item in suggested:
+        iid = str(item.get("id", ""))
+        idea_cards.append(f"""<div class="card genre-idea">
+          <div class="genre-title"><h3>{E(item.get('name', iid))}</h3><span class="badge">{E(item.get('pillar', 'wildcard'))}</span></div>
+          <p class="small"><b>Examples</b><br>{E(str(item.get('examples', '')))}</p>
+          <div class="robot-take"><img src="/assets/mark.png" alt=""><div><b>My take</b><br>{E(str(item.get('why', '')))}<div class="tiny muted" style="margin-top:6px">{E(str(item.get('evidence', '')))}</div></div></div>
+          <div class="actions">{pform("genre-idea", {"id": iid, "decision": "approve"}, "✅ Approve", "ok")}{pform("genre-idea", {"id": iid, "decision": "reject"}, "✖ Not for us", "no")}</div>
+        </div>""")
+    decided_html = ""
+    if decided:
+        rows = "".join(f'<div class="decided-row"><b>{E(x.get("name", x.get("id", "")))}</b><span class="badge {("good" if x.get("status") == "approved" else "")}">{E(str(x.get("status")))}</span></div>' for x in decided)
+        decided_html = f'<details class="done-details decided-genres"><summary>Decided ({len(decided)})</summary>{rows}</details>'
+    ideas_html = '<div class="section-head"><div><h2>💬 New genre ideas (from your admin)</h2><p>Approve one when you want the Brain to start pitching it.</p></div></div>' + (f'<div class="grid cards">{"".join(idea_cards)}</div>' if idea_cards else '<div class="empty">No suggested genre ideas waiting.</div>') + decided_html
+    return '<div class="section-head"><div><h2>What we cover</h2><p>Genre mix, owner switches, and Instagram performance by category.</p></div></div>' + summary + ''.join(pillar_html) + ideas_html
+
 
 def parse_caption_parts(txt):
     if not txt.exists():
@@ -659,6 +802,7 @@ def library_items():
     vids = finished_videos()
     done_specs = {p.stem: load_spec_path(p) for p in (fx.Q / "done").glob("*.json")}
     insights = {r["slug"]: r for r in insights_rows()}
+    top_slugs = top_performer_slugs()
     out = []
     qa_by = {}
     try:
@@ -682,6 +826,7 @@ def library_items():
         posted = f'<span class="badge posted-badge">Posted ✓ · {ins["views"]} views</span>' if ins else ""
         poster_html = f'<button type="button" class="play-poster" data-video="{rel_media("out", v)}">{poster_inner}<span>▶ Play</span>{posted}</button>'
         metrics = f'<div class="metric-row"><div class="metric"><b>{ins["views"]}</b><span class="tiny muted">views</span></div><div class="metric"><b>{ins["shares"]}</b><span class="tiny muted">shares</span></div><div class="metric"><b>{ins["saves"]}</b><span class="tiny muted">saves</span></div></div>' if ins else ""
+        top_badge = '<div class="top-performer">⭐ Top performer — carousel recommended</div>' if slug in top_slugs else ""
         pinned = parsed["pinned"] or spec.get("pinned_comment") or (spec.get("cta") or {}).get("vo", "")
         hash_chips = ''.join(f'<span class="badge">{E(h)}</span>' for h in hashtags.split()) if hashtags else '<span class="tiny muted">No hashtags in caption file yet.</span>'
         alt_btn = f'<button type="button" class="ghost" data-copy="{E(parsed["alt"], quote=True)}" data-copy-label="Alt text copied">Copy alt text</button>' if parsed["alt"] else '<button type="button" class="ghost" disabled>Copy alt text</button>'
@@ -693,6 +838,8 @@ def library_items():
             slide_data = E(json.dumps(slides, ensure_ascii=False), quote=True)
             slide_links = "".join(f'<a class="btn ghost" href="{rel_media("out", s)}" download>{E(s.stem)}</a>' for s in car["slides"])
             car_html = f'<div class="carousel-actions"><button type="button" class="mid" data-carousel data-title="{E(spec.get("title", slug), quote=True)}" data-slides="{slide_data}">🎠 Carousel ({len(slides)})</button><button type="button" class="ghost" data-copy="{E(car["caption"], quote=True)}" data-copy-label="Carousel caption copied">Copy carousel caption</button><div class="slide-links">{slide_links}</div></div>'
+        else:
+            car_html = f'<div class="carousel-actions">{pform("make-carousel", {"slug": slug}, "🎠 Make carousel", "mid")}</div>'
         qa = qa_by.get(slug)
         if qa and "pass" in qa:
             probs = (qa.get("issues") or []) + (qa.get("ai_problems") or [])
@@ -703,7 +850,7 @@ def library_items():
                        + (f"<ul>{items}</ul>" if items else "") + "</div>")
         else:
             qa_html = ""
-        out.append(f'<div class="card reel"><div class="poster">{poster_html}</div><div class="reel-body"><h3>{E(spec.get("title", slug))}</h3><div class="tiny muted">{E(slug)} · {E(v.parent.name)}</div>{qa_html}{metrics}<div class="caption-block small">{E(cap) if cap else "Caption missing."}</div><div class="hashtags">{hash_chips}</div><div class="copy-row"><button type="button" class="ghost" data-copy="{E(copy_text, quote=True)}" data-copy-label="Caption copied">Copy caption</button>{pinned_btn}{alt_btn}<a class="btn" href="{rel_media("out", v)}" download>Download</a></div>{car_html}<div class="actions"><a class="btn ghost" href="{rel_media("out", txt)}" target="_blank">Sources</a>' + pform("delete-reel", {"slug": slug}, "🗑 Delete", "no", confirm="Delete this reel and its working data? This cannot be undone.") + '</div></div></div>')
+        out.append(f'<div class="card reel"><div class="poster">{poster_html}</div><div class="reel-body"><h3>{E(spec.get("title", slug))}</h3><div class="tiny muted">{E(slug)} · {E(v.parent.name)}</div>{qa_html}{top_badge}{metrics}<div class="caption-block small">{E(cap) if cap else "Caption missing."}</div><div class="hashtags">{hash_chips}</div><div class="copy-row"><button type="button" class="ghost" data-copy="{E(copy_text, quote=True)}" data-copy-label="Caption copied">Copy caption</button>{pinned_btn}{alt_btn}<a class="btn" href="{rel_media("out", v)}" download>Download</a></div>{car_html}<div class="actions"><a class="btn ghost" href="{rel_media("out", txt)}" target="_blank">Sources</a>' + pform("delete-reel", {"slug": slug}, "🗑 Delete", "no", confirm="Delete this reel and its working data? This cannot be undone.") + '</div></div></div>')
     return out
 
 
@@ -941,8 +1088,15 @@ def render_controls():
 
 ROADMAP = ROOT / "factory" / "brain" / "ROADMAP.json"
 NAV_FIX = """
+.carousel-track{overflow:hidden!important;display:block!important}
+.carousel-slide{display:none!important;min-width:0!important}
+.carousel-slide.on{display:grid!important}
+.carousel-arrow[disabled]{opacity:.3;cursor:default}
 .qa{margin:8px 0;padding:8px 10px;border-radius:12px;font-size:12.5px;border:1px solid var(--line)}.qa ul{margin:6px 0 0;padding-left:18px}
 .qa.ok{background:rgba(119,227,155,.08);border-color:rgba(119,227,155,.35)}.qa.warn{background:rgba(255,184,107,.09);border-color:rgba(255,184,107,.45)}
+.top-performer{margin:8px 0;padding:8px 10px;border:1px solid rgba(255,212,0,.45);background:rgba(255,212,0,.11);border-radius:12px;color:#fff2a1;font-size:12px;font-weight:950}
+.genre-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:16px}.genre-help,.genre-stat{background:rgba(0,0,0,.18);border:1px solid var(--line);border-radius:16px;padding:12px}.genre-help{display:flex;align-items:center;color:#dbe5f5;font-weight:850}.genre-stat b{display:block;font-size:18px;line-height:1.15}.genre-stat span{display:block;color:var(--muted);font-size:11px;font-weight:850;text-transform:uppercase;letter-spacing:.05em;margin-top:3px}.pillar-card{margin-bottom:16px}.pillar-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px}.pillar-head h3{margin:0}.genre-list{display:grid;gap:10px}.genre-row{display:grid;grid-template-columns:minmax(180px,1fr) minmax(360px,1.5fr) auto;gap:12px;align-items:center;padding:12px;border:1px solid var(--line);background:rgba(255,255,255,.032);border-radius:16px}.genre-row.off{opacity:.62;filter:grayscale(.45)}.genre-title{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.genre-title h3{margin:0}.genre-examples{margin-top:5px;color:var(--muted);font-size:12.5px}.genre-note{margin-top:6px;color:#ffd18b;font-size:12px;font-weight:900}.genre-metrics{display:grid;grid-template-columns:repeat(3,minmax(94px,1fr));gap:8px}.genre-metrics .genre-stat{padding:8px;border-radius:12px}.genre-metrics .genre-stat b{font-size:15px}.genre-switch form{display:flex}.toggle.on{background:linear-gradient(135deg,#86f7a9,#38d983);color:#07110b;border-color:#a3ffbd}.toggle.off{background:rgba(255,255,255,.04);color:#a9b4c7}.genre-idea .robot-take{margin:10px 0}.decided-genres{margin-top:14px}.decided-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-top:1px solid var(--line)}.badge.good{border-color:rgba(119,227,155,.35);color:#bcf8cf;background:rgba(119,227,155,.09)}
+@media (max-width:900px){.genre-summary{grid-template-columns:1fr}.genre-row{grid-template-columns:1fr}.genre-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.genre-switch{justify-self:start}}
 @media (max-width:1099px){
   .nav-wrap{position:static}
   .nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;overflow:visible;padding:4px 0 14px;scroll-snap-type:none}
@@ -998,11 +1152,12 @@ def render_settings():
 def page():
     return f"""<!doctype html><html><head><meta charset="utf-8"><title>what.the.f.ai · Content Factory</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="/assets/mark.png"><style>{CSS}{NAV_FIX}</style></head><body>
 <header class="topbar"><div class="topbar-inner"><div class="brand"><img src="/assets/mark.png" alt=""><div><h1>what.the.f.ai</h1><span>local Reels factory</span></div></div><div id="topbar-dynamic" class="loading"><div class="top-actions"><span class="chip">Loading…</span></div></div></div></header>
-<main class="app-shell"><div class="nav-wrap"><nav class="nav" aria-label="Dashboard"><button data-tab="home">🏠 Home</button><button data-tab="ideas">💡 Ideas <span id="badge-ideas" class="tab-badge" hidden></span></button><button data-tab="library">📤 Ready to post <span id="badge-ready" class="tab-badge" hidden></span></button><button data-tab="analytics">📊 Analytics</button><button data-tab="roadmap">🧭 From your admin</button><button data-tab="system">⚙️ System <span id="badge-system" class="tab-badge" hidden></span></button></nav><div class="nav-fade"></div></div><div class="content">
+<main class="app-shell"><div class="nav-wrap"><nav class="nav" aria-label="Dashboard"><button data-tab="home">🏠 Home</button><button data-tab="ideas">💡 Ideas <span id="badge-ideas" class="tab-badge" hidden></span></button><button data-tab="library">📤 Ready to post <span id="badge-ready" class="tab-badge" hidden></span></button><button data-tab="analytics">📊 Analytics</button><button data-tab="genres">🎯 Genres</button><button data-tab="roadmap">🧭 From your admin</button><button data-tab="system">⚙️ System <span id="badge-system" class="tab-badge" hidden></span></button></nav><div class="nav-fade"></div></div><div class="content">
 <section id="tab-home" class="view"><div id="needs-section" class="loading"></div><div id="hero" class="loading"></div><div id="lanes-section" class="loading"></div><div id="review-section" class="loading home-review"></div><div id="queue-board" class="loading"></div></section>
 <section id="tab-ideas" class="view"><div id="ideas-section" class="loading"></div></section>
 <section id="tab-library" class="view"><div id="library-section" class="loading"></div></section>
 <section id="tab-analytics" class="view"><div id="analytics-section" class="loading"></div></section>
+<section id="tab-genres" class="view"><div id="genres-section" class="loading"></div></section>
 <section id="tab-roadmap" class="view"><div id="roadmap-section" class="loading"></div></section>
 <section id="tab-system" class="view">{render_system_shell()}</section>
 </div></main><div id="carousel-modal" class="carousel-modal" hidden><div class="carousel-dialog" role="dialog" aria-modal="true" aria-labelledby="carousel-title"><div class="carousel-head"><h3 id="carousel-title">Carousel</h3><div class="chips"><span id="carousel-counter" class="carousel-counter">1/1</span><button type="button" class="ghost" data-carousel-close>✕</button></div></div><div class="carousel-frame"><button type="button" class="carousel-arrow prev" data-carousel-step="-1">‹</button><div id="carousel-track" class="carousel-track"></div><button type="button" class="carousel-arrow next" data-carousel-step="1">›</button></div></div></div><div id="toasts" class="toast-wrap"></div><script>{JS}</script><noscript><main><div class="empty">This dashboard needs JavaScript for live updates.</div></main></noscript></body></html>"""
@@ -1026,6 +1181,7 @@ def api_state():
         "review-section": {"html": render_review() if queue_paths("review") else "", "sig": signature([[(p.name, p.stat().st_mtime) for p in queue_paths("review")], fx.settings().get("image_review")])},
         "library-section": {"html": render_library(), "sig": file_sig(list(fx.OUT.glob("*/*.mp4")) + list(fx.OUT.glob("*/*.txt")) + list(fx.OUT.glob("*/*.jpg")) + list(fx.OUT.glob("*/*.carousel.txt")) + list(fx.OUT.glob("*/*.carousel/*.jpg")) + list((fx.Q / "done").glob("*.json")) + [fx.ST / "insights.json"])},
         "analytics-section": {"html": render_analytics(), "sig": file_sig([fx.ST / "insights.json", fx.ST / "instagram.json"])},
+        "genres-section": {"html": render_genres(), "sig": file_sig([GENRES_FILE, BRAND_PLAN, fx.GENRE_IDEAS, fx.HIST, fx.ST / "insights.json"])},
         "roadmap-section": {"html": render_roadmap(), "sig": file_sig([ROADMAP, ROADMAP_VOTES])},
         "activity-log": {"html": render_log(), "sig": file_sig([fx.LOG])},
         "health-section": {"html": render_health(), "sig": signature([health, recent_runs(15)])},
@@ -1210,6 +1366,16 @@ class H(BaseHTTPRequestHandler):
                 ch = fx.choices(slug); cur = ch.get("%02d" % int(idx), {}); cur["video"] = None if cur.get("video") == g("cid") else g("cid"); ch["%02d" % int(idx)] = cur; fx._save_choices(slug, ch); msg = "Video choice updated"
             elif action == "set-review" and g("mode") in ("auto", "manual"):
                 fx.set_setting("image_review", g("mode")); msg = f"Image review set to {g('mode')}"
+            elif action == "genre-toggle":
+                on = g("on") == "1"
+                ok = fx.set_genre_enabled(g("gid"), on); msg = f"Genre switched {'ON' if on else 'OFF'}" if ok else "Could not change that genre"
+            elif action == "genre-idea":
+                if g("decision") not in ("approve", "reject"):
+                    ok, msg = False, "Choose approve or reject"
+                else:
+                    ok, msg = fx.decide_genre_idea(g("id"), g("decision") == "approve")
+            elif action == "make-carousel":
+                ok, msg = fx.make_carousel(slug)
             elif action == "delete-reel":
                 deleted = 0
                 for v in fx.OUT.glob(f"*/{slug}.mp4"):

@@ -102,7 +102,8 @@ Lets the Strategist learn from real watch-time. The account must be a **Creator/
 | Approve new ideas | Dashboard → *Ideas* → ✅ Approve / ✏️ Change / 🚫 Decline |
 | Check images (only when asked) | Dashboard → *Review* — pick another image, regenerate, or approve |
 | Post a reel | Dashboard → *Library* → **Copy caption** → upload the `.mp4` + `.cover.jpg` from `output/factory/<date>/` to Instagram, paste the caption, then **Copy pinned** and pin it as the first comment |
-| Post the carousel twin | Library → **🎠 Carousel** → download the slides (`<reel>.carousel/01.jpg…`) → new Instagram post with all slides in order → **Copy carousel caption**. Post it 1–3 days after the reel (or on days without a reel) |
+| Make / post a carousel | Ready to post → **🎠 Make carousel** (best for ⭐ top performers) → download slides + **Copy carousel caption**, or ask Copilot "post the carousel for <reel>" (it publishes via the API after a dry run) |
+| Choose topics | 🎯 **Genres** — see reels made + analytics per genre, switch genres ON/OFF, approve new genre ideas |
 | Is anything broken? | Dashboard → *Health* (alerts, timings, sources, errors) or `.venv/bin/python scripts/factory.py health` |
 | Pause / resume everything | Type **stop** or **resume** in Copilot Chat (or the Pause button on the dashboard) |
 | Status in chat | Type **status** in Copilot Chat |

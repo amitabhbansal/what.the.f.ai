@@ -224,8 +224,11 @@ def validate_spec(spec):
         errs.append("speed must be 0.85–1.1")
     if not (MUSIC / f"{spec['music_file']}.mp3").exists():
         errs.append(f"music_file not found; choose from: {', '.join(p.stem for p in MUSIC.glob('*.mp3'))}")
-    if GENRES and spec["genre"] not in [g["id"] for g in GENRES]:
+    gl = genres()
+    if gl and spec["genre"] not in [g["id"] for g in gl]:
         errs.append("genre must be an id from factory/brain/genres.json")
+    elif any(g["id"] == spec["genre"] and g.get("enabled") is False for g in gl):
+        errs.append(f"genre {spec['genre']} is switched OFF by the owner — pick an enabled genre (factory.py next-genres)")
     if len(spec["sources"]) < 2 or not all(str(u).startswith("http") for u in spec["sources"]):
         errs.append("need ≥2 source URLs (http…) backing the facts")
     sc = spec["scenes"]
@@ -1046,13 +1049,7 @@ def finish(spec_path):
     except Exception as e:
         log_error(f"qa {slug}", e)
         qa = {"error": str(e)[:200]}
-    try:  # carousel twin of the reel (same images + script, ~9x saves on Instagram) — never blocks the reel
-        import carousel
-        slides = carousel.build(spec, gen_dir(slug), day)
-        log(f"  🎠 {slug}: carousel with {len(slides)} slides")
-    except Exception as e:
-        log_error(f"carousel {slug}", e)
-        log(f"  carousel skipped for {slug}: {str(e)[:150]}")
+    # carousels are made on demand (dashboard button), mainly for proven top performers — not for every reel
     d = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(day / f"{slug}.mp4")],
                              capture_output=True, text=True).stdout.strip() or 20)
     sel = "+".join(f"eq(n\\,{int(d * 30 * k)})" for k in (0.05, 0.2, 0.35, 0.5, 0.65, 0.8, 0.97))
@@ -1560,6 +1557,61 @@ def resume():
     print(f"▶ Factory running (worker pid {pid}).")
 
 
+GENRES_FILE = F / "brain" / "genres.json"
+GENRE_IDEAS = F / "brain" / "GENRE_IDEAS.json"
+
+
+def genres(enabled_only=False):
+    """Live genre list (the owner can switch genres on/off on the dashboard)."""
+    gl = _read_json(GENRES_FILE, [])
+    return [g for g in gl if g.get("enabled", True)] if enabled_only else gl
+
+
+def set_genre_enabled(gid, on):
+    gl = genres()
+    if not any(g["id"] == gid for g in gl):
+        return False
+    for g in gl:
+        if g["id"] == gid:
+            g["enabled"] = bool(on)
+    if not any(g.get("enabled", True) for g in gl):
+        return False  # never switch everything off
+    _write_json(GENRES_FILE, gl)
+    log(f"🎯 genre {gid} switched {'ON' if on else 'OFF'}")
+    return True
+
+
+def decide_genre_idea(idea_id, approve):
+    """Owner approves a suggested genre → it joins genres.json (enabled); or rejects it."""
+    d = _read_json(GENRE_IDEAS, {"ideas": []})
+    idea = next((x for x in d.get("ideas", []) if x.get("id") == idea_id), None)
+    if not idea or idea.get("status") not in (None, "suggested"):
+        return False, "Idea not found or already decided"
+    idea["status"] = "approved" if approve else "rejected"
+    idea["decided"] = datetime.datetime.now().isoformat(timespec="seconds")
+    if approve:
+        gl = genres()
+        if not any(g["id"] == idea_id for g in gl):
+            gl.append({"id": idea_id, "name": idea.get("name", idea_id), "examples": idea.get("examples", ""),
+                       "theme": idea.get("theme", "dark"), "pillar": idea.get("pillar", "wildcard"), "enabled": True})
+            _write_json(GENRES_FILE, gl)
+    _write_json(GENRE_IDEAS, d)
+    log(f"🎯 genre idea {idea_id} {'approved → now an active genre' if approve else 'rejected'}")
+    return True, ("Genre added — new ideas can use it now" if approve else "Genre idea rejected")
+
+
+def make_carousel(slug):
+    """On demand (owner's button / best performers): build the carousel twin of a finished reel."""
+    import carousel
+    mp4 = next(OUT.glob(f"*/{slug}.mp4"), None)
+    sp = ROOT / "specs" / f"{slug}.json"
+    if not mp4 or not sp.exists():
+        return False, "Reel or its spec not found"
+    slides = carousel.build(json.loads(sp.read_text()), gen_dir(slug), mp4.parent)
+    log(f"  🎠 {slug}: carousel with {len(slides)} slides (on demand)")
+    return True, f"Carousel ready ({len(slides)} slides)"
+
+
 def next_genres(n):
     """Genres in the order the brand needs them: the pillar furthest below its target share (brand.json) first,
     then the least-recently-used genre inside it."""
@@ -1567,7 +1619,8 @@ def next_genres(n):
     targets = brand.get("pillars", {})
     recent = (history() + [json.loads(p.read_text()) for d in ["ready", "proposed", "revise", "review", "finishing"]
                            for p in (Q / d).glob("*.json")])[-20:]
-    gid = {g["id"]: g for g in GENRES}
+    GENRES = genres(enabled_only=True)
+    gid = {g["id"]: g for g in genres()}
     counts = {}
     for h in recent:
         pl = gid.get(h.get("genre"), {}).get("pillar", "wildcard")
@@ -1636,6 +1689,13 @@ if __name__ == "__main__":
     elif c == "insights":
         import insights
         insights.report()
+    elif c == "genres":
+        for g in genres():
+            print(f"{'ON ' if g.get('enabled', True) else 'OFF'} {g['id']:22} {g.get('pillar', ''):18} {g.get('name', '')}")
+    elif c == "genre" and len(a) == 3 and a[1] in ("on", "off"):
+        print("ok" if set_genre_enabled(a[2], a[1] == "on") else "unknown genre (or it would switch all off)")
+    elif c == "carousel" and len(a) == 2:
+        print(make_carousel(a[1])[1])
     elif c == "health":
         health("--json" in a, int(next((x for x in a[1:] if x.isdigit()), 7)))
     elif c == "cleanup":

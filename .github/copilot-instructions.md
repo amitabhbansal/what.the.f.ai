@@ -83,6 +83,21 @@ the owner votes 👍/⏸/👎 on the dashboard → `factory/state/roadmap_votes.
 the votes, build 👍 items (set `status` to `in-progress` → `done`), drop 👎 ones, keep the file current, and add
 new well-researched suggestions with an honest `my_take`.
 
+## Publishing to Instagram — ONLY when the owner explicitly asks
+
+The Instagram token can publish (quota 100/day). Never post on your own initiative. When the owner asks to post a
+carousel: `.venv/bin/python scripts/publish.py carousel <slug> --dry-run` first, then without `--dry-run`. Slides
+are hosted briefly in the public repo `amitabhbansal/wtf-media` and deleted after Instagram copies them. Records go
+to `factory/state/published.jsonl`. Reels are posted by the owner by hand (YouTube cross-posting: later — reels
+can be re-downloaded from Instagram via the API `media_url` field + caption).
+
+## Genres
+
+`factory/brain/genres.json` has an `enabled` flag per genre (dashboard 🎯 Genres switches, or
+`factory.py genre on|off <id>`); the validator rejects ideas in switched-off genres. New genre ideas live in
+`factory/brain/GENRE_IDEAS.json` (status suggested → the owner approves on the dashboard → added to genres.json).
+Carousels are made on demand (`factory.py carousel <slug>` or the dashboard button), mainly for top performers.
+
 ## When the user says "status"
 
 Run `.venv/bin/python scripts/factory.py status`, summarise: running/paused, ideas awaiting approval, production queue,
