@@ -73,6 +73,13 @@ photos, or approve. Motion clips + render happen only after "✅ All images good
 - When an alert shows a real bug, fix the code, restart the worker (numeric pid from `factory/state/worker.pid`,
   then `factory.py resume`), and commit/push to GitHub.
 
+## Roadmap ("From your admin" tab)
+
+`factory/brain/ROADMAP.json` is the admin's list of suggested improvements (formats, genres, growth, quality);
+the owner votes 👍/⏸/👎 on the dashboard → `factory/state/roadmap_votes.json`. When working on the factory: read
+the votes, build 👍 items (set `status` to `in-progress` → `done`), drop 👎 ones, keep the file current, and add
+new well-researched suggestions with an honest `my_take`.
+
 ## When the user says "status"
 
 Run `.venv/bin/python scripts/factory.py status`, summarise: running/paused, ideas awaiting approval, production queue,

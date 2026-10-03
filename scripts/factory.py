@@ -652,7 +652,8 @@ def direct_scene(spec, i):
             add_stock_candidates(slug, i, query)
         judge()
         if agent and not good():
-            add_stock_candidates(slug, i, query, n=3, tier="web")
+            if not _web_done(slug, i, query):  # the scout lane usually fetched these already
+                add_stock_candidates(slug, i, query, n=3, tier="web")
             judge()
         if agent and not good():
             fix = agents.rethink(sc, spec["title"], _attempts(slug, i))
@@ -1163,49 +1164,89 @@ def cancel_video(slug, reason=""):
     return False
 
 
-def prefetch_loop():
-    """Parallel lane (network only): fetch real photos + stock footage for the next 2 approved videos while the
-    heavy lane (FLUX / vision model / LTX / render) works on the current one."""
+SCOUT_AHEAD, SCOUT_THREADS = 4, 2
+
+
+def _claim(lock):
+    """Atomically claim a reel for one scout thread; a lock older than 30 min is stale (crashed scout)."""
+    try:
+        if lock.exists() and time.time() - lock.stat().st_mtime > 1800:
+            lock.unlink(missing_ok=True)
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        os.write(fd, str(os.getpid()).encode())
+        os.close(fd)
+        return True
+    except FileExistsError:
+        return False
+
+
+def _web_done(slug, i, query):
+    return any(c.get("provider", "").startswith("web/") and c.get("query") == query for c in cands(slug, i))
+
+
+def scout(spec):
+    """Network-only prep of one approved reel: licensed photos, web photos and stock footage for every real scene."""
     import stock
+    slug, g = spec["slug"], gen_dir(spec["slug"])
+    todo = review_scenes(spec)
+    for k, i in enumerate(todo):
+        if PAUSED.exists():
+            return False
+        progress(slug, "scout", k, len(todo), f"🛰 scene {i + 1}: fetching real photos + footage")
+        sc = spec["scenes"][i]
+        q = sc.get("stock") or sc.get("broll")
+        real = scene_visual(sc) == "real"
+        if q and real and not any(c["kind"] == "stock" and not c.get("provider", "").startswith("web/") for c in cands(slug, i)):
+            add_stock_candidates(slug, i, q)
+        if q and real and not _web_done(slug, i, q):
+            add_stock_candidates(slug, i, q, n=3, tier="web")
+        if (is_video_scene(sc) or real) and (sc.get("broll") or q) and not any(c["kind"] == "video" for c in cands(slug, i)):
+            found = stock.search_videos(sc.get("broll") or q, g / "cand", "%02d" % i, n=3 if is_video_scene(sc) else 2)
+            save_cands(slug, i, cands(slug, i) + found)
+    (g / ".prefetched").write_text(time.strftime("%F %T"))
+    progress(slug, step=len(todo), detail="real visuals ready — waiting for the studio lane")
+    log(f"  🛰 prefetched real visuals for {slug}")
+    return True
+
+
+def prefetch_loop():
+    """Scout lane (network only, SCOUT_THREADS in parallel): fetch real photos, web photos and stock footage for the
+    next SCOUT_AHEAD approved reels while the studio lane (FLUX / vision model / LTX / render) works on the current
+    one — so the GPU never waits for downloads."""
     while True:
+        busy = False
         try:
             if PAUSED.exists():
                 time.sleep(10)
                 continue
-            for p in sorted((Q / "ready").glob("*.json"), key=lambda p: p.stat().st_mtime)[:2]:
-                spec = json.loads(p.read_text())
-                g = gen_dir(spec["slug"])
+            for p in sorted((Q / "ready").glob("*.json"), key=lambda p: p.stat().st_mtime)[:SCOUT_AHEAD]:
+                g = gen_dir(p.stem)
                 if (g / ".prefetched").exists():
                     continue
                 g.mkdir(parents=True, exist_ok=True)
-                (g / ".scouting").write_text(str(os.getpid()))
+                if not _claim(g / ".scouting"):
+                    continue
+                busy = True
                 try:
-                    todo = review_scenes(spec)
-                    for k, i in enumerate(todo):
-                        progress(spec["slug"], "scout", k, len(todo), f"🛰 scene {i + 1}: fetching real photos + footage")
-                        sc = spec["scenes"][i]
-                        q = sc.get("stock") or sc.get("broll")
-                        if q and scene_visual(sc) == "real" and not any(c["kind"] == "stock" for c in cands(spec["slug"], i)):
-                            add_stock_candidates(spec["slug"], i, q)
-                        if (is_video_scene(sc) or scene_visual(sc) == "real") and (sc.get("broll") or q) \
-                                and not any(c["kind"] == "video" for c in cands(spec["slug"], i)):
-                            found = stock.search_videos(sc.get("broll") or q, g / "cand", "%02d" % i,
-                                                        n=3 if is_video_scene(sc) else 2)
-                            save_cands(spec["slug"], i, cands(spec["slug"], i) + found)
-                    (g / ".prefetched").write_text(time.strftime("%F %T"))
-                    progress(spec["slug"], step=len(todo), detail="real visuals ready — waiting for the heavy lane")
-                    log(f"  🛰 prefetched real visuals for {spec['slug']}")
+                    scout(json.loads(p.read_text()))
+                except FileNotFoundError:
+                    pass  # the studio lane took it meanwhile
                 finally:
                     (g / ".scouting").unlink(missing_ok=True)
+                break
         except Exception as e:
             log(f"prefetch error: {str(e)[:200]}")
-        time.sleep(20)
+            log_error("prefetch", e)
+        time.sleep(2 if busy else 20)
 
 
 def worker():
     PIDF.write_text(str(os.getpid()))
     log("worker started")
-    threading.Thread(target=prefetch_loop, daemon=True).start()
+    for lock in ROOT.glob("assets/gen/*/.scouting"):  # scouts of a previous worker are gone
+        lock.unlink(missing_ok=True)
+    for _ in range(SCOUT_THREADS):
+        threading.Thread(target=prefetch_loop, daemon=True).start()
 
     def bye(*_):
         if current["proc"]:
@@ -1228,11 +1269,14 @@ def worker():
     while True:
         if time.time() - last_insights > 6 * 3600 and (ST / "instagram.json").exists():
             last_insights = time.time()
-            try:
-                import insights
-                insights.sync()
-            except Exception as e:
-                log(f"insights sync error: {str(e)[:200]}")
+
+            def _sync():
+                try:
+                    import insights
+                    insights.sync()
+                except Exception as e:
+                    log(f"insights sync error: {str(e)[:200]}")
+            threading.Thread(target=_sync, daemon=True).start()  # network — never blocks the studio lane
         if time.time() - last_janitor > 60:
             try:
                 janitor()

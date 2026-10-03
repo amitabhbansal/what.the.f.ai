@@ -18,6 +18,8 @@ You never make videos; you steer the Brain. Never ask the user anything. Keep th
    - `factory/brain/STRATEGY.md`: append 3–6 dated bullets to "Learnings log" (what is working, what to stop,
      which series to continue, hook styles that win). Edit other sections only when evidence is clear.
    - `factory/brain/brand.json`: adjust `pillars` weights (keep sum = 1.0, each 0.1–0.7) toward what retains.
+   - `factory/brain/ROADMAP.json`: you may ADD 1–2 new items (status "suggested", honest `my_take`) when the
+     evidence suggests a new format/genre/growth tactic; never change existing items' status or the owner's votes.
    - `factory/brain/series-plan.md`: the next 7 days — 7–10 concrete episode ideas (title, pillar, series, hook
      line, why it should work). The Brain reads this before proposing ideas.
 4. Finish with a 4-line summary: what changed and why (+ a 5th line with health alerts, if any).

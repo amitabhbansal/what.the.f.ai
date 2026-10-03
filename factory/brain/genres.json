@@ -138,5 +138,33 @@
   "examples": "famous paintings' secrets, why songs get stuck",
   "theme": "pastel",
   "pillar": "wildcard"
+ },
+ {
+  "id": "prehistoric-beasts",
+  "name": "Dinosaurs & prehistoric beasts",
+  "examples": "the bird that ate horses, a 2 m millipede, megalodon facts — real fossils/museum photos + paleo-art",
+  "theme": "dark",
+  "pillar": "weird-animals"
+ },
+ {
+  "id": "lost-civilizations",
+  "name": "Ancient tech & lost civilizations",
+  "examples": "Roman concrete that heals itself, the Antikythera mechanism, Inca rope bridges",
+  "theme": "warm",
+  "pillar": "history-mysteries"
+ },
+ {
+  "id": "strange-laws",
+  "name": "Weird laws & rules around the world",
+  "examples": "real, current laws with sources — chewing gum in Singapore, naming laws, Baarle-style borders",
+  "theme": "editorial",
+  "pillar": "history-mysteries"
+ },
+ {
+  "id": "extreme-earth",
+  "name": "Extreme places on Earth",
+  "examples": "the hottest/coldest/wettest places, a lake that turns animals to stone, a door to hell",
+  "theme": "dark",
+  "pillar": "space"
  }
 ]

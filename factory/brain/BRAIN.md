@@ -112,6 +112,7 @@ Write `factory/queue/inbox/<slug>.json` (UTF-8 JSON, no comments) using this sch
   "caption": "Hook in the first ~55 characters with the searchable subject name, 1–2 punchy lines, no hashtags",
   "keywords": ["flamingo", "pink flamingo", "animal facts"],
   "share_line": "Send this to someone who thinks flamingos are born pink 🦩",
+  "alt_text": "Short video with real photos of flamingos wading in a lagoon and grey fluffy chicks.",
   "hashtags": ["flamingos", "animalfacts", "weirdfacts"],
   "pinned_comment": "Guess what colour they'd be on a diet of only seeds 👇",
   "sources": ["https://…", "https://…"],
@@ -159,6 +160,12 @@ Writing rules (the validator enforces most of them):
 - `keywords` (required, 3–6): the words people would type into Instagram search to find this (subject name,
   common name + scientific/colloquial variant, topic). The caption's **first line must contain at least one** of
   them verbatim (case-insensitive) — that's what Instagram's search and recommendations index.
+- **Caption voice**: punchy and a little quirky — the page persona is an AI that's the owner's "unpaid intern"
+  ("My AI intern refused to believe this one 🤖", "Ran the numbers. Still weird."); use the persona in ~1 of 3
+  captions, never forced. No clickbait lies, no ALL CAPS, max 2 emoji. First line ≤ 125 chars (that's what shows
+  before "more").
+- `alt_text` (recommended, ≤ 300 chars): 1–2 plain sentences describing what is shown (Instagram uses it for
+  accessibility and search).
 - `share_line` (required, ≤ 14 words): the "send this to…" line, specific and funny/relatable, aimed at ONE kind
   of person ("Send this to your friend who's scared of the ocean 🌊"). It goes in the caption (line 2) and is the
   carousel's last slide. Never generic ("share this!") and never engagement bait.
