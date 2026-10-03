@@ -496,6 +496,20 @@ def frame_html(spec, f, dur, words, fr_all, proj_dir):
 """
 
 
+def localize_gsap(proj):
+    """Serve GSAP from the project instead of the jsdelivr CDN, so a network blip can't break a render."""
+    local = ROOT / "node_modules" / "gsap" / "dist" / "gsap.min.js"
+    if not local.exists():
+        return
+    (proj / "vendor").mkdir(exist_ok=True)
+    shutil.copy(local, proj / "vendor" / "gsap.min.js")
+    cdn = re.compile(r"https://cdn\.jsdelivr\.net/npm/gsap@[\d.]+/dist/gsap\.min\.js")
+    for f in [*proj.glob("*.html"), *proj.glob("compositions/**/*.html"), *proj.glob(".hyperframes/*.html")]:
+        s = f.read_text()
+        if cdn.search(s):
+            f.write_text(cdn.sub("/vendor/gsap.min.js", s))
+
+
 def build(spec, proj):
     fr = frames_of(spec)
     gen = ROOT / "assets" / "gen" / spec["slug"]
@@ -560,6 +574,7 @@ def build(spec, proj):
     if 'data-track-kind="captions"' not in s:
         s = s.replace('id="el-captions"', 'id="el-captions"\n        data-track-kind="captions"', 1)
         idx.write_text(s)
+    localize_gsap(proj)
     missing = [f for f in fr for ref in _refs(f) if not (pub / f"{ref}.png").exists()]
     print(f"✓ build {spec['slug']}: {len(fr)} frames" + (f" — WAITING on {len(missing)} image(s)" if missing else " — all images present"))
 
