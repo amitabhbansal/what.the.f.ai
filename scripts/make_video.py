@@ -616,10 +616,22 @@ def master(proj, src, dst, sfx=True):
             inputs += ["-i", str(SFX / name)]
             filt.append(f"[{n}:a]volume={vol},adelay={int(t * 1000)}|{int(t * 1000)}[s{n}]")
             labels.append(f"[s{n}]")
-        filt.append(f"{''.join(labels)}amix=inputs={len(labels)}:duration=first:dropout_transition=0:normalize=0,"
-                    f"alimiter=limit=0.95[aout]")
+        filt.append(f"{''.join(labels)}amix=inputs={len(labels)}:duration=first:dropout_transition=0:normalize=0[mix]")
     else:
-        filt.append("[0:a]anull[aout]")
+        filt.append("[0:a]anull[mix]")
+    # two-pass loudness normalisation to Instagram's playback level (-14 LUFS, true peak ≤ -1.5 dBTP)
+    target = "I=-14:TP=-1.5:LRA=11"
+    meas = subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", *inputs, "-filter_complex",
+                           ";".join(filt) + f";[mix]loudnorm={target}:print_format=json[m]", "-map", "[m]", "-f", "null", "-"],
+                          cwd=proj, env=ENV, capture_output=True, text=True).stderr
+    j = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", meas)
+    if j:
+        m = json.loads(j.group(0))
+        norm = (f"loudnorm={target}:measured_I={m['input_i']}:measured_TP={m['input_tp']}:measured_LRA={m['input_lra']}"
+                f":measured_thresh={m['input_thresh']}:offset={m['target_offset']}:linear=true")
+    else:
+        norm = f"loudnorm={target}"
+    filt.append(f"[mix]{norm},aresample=48000[aout]")
     run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", ";".join(filt), "-map", "0:v", "-map", "[aout]",
          "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-maxrate", "12M", "-bufsize", "24M", "-pix_fmt", "yuv420p",
          "-r", "30", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart", str(dst)], proj)

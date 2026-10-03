@@ -164,3 +164,27 @@ no transformations. Reply as JSON."""
         return m[:220] or None
     except Exception:
         return None
+
+
+REEL_SCHEMA = {"type": "object", "properties": {
+    "score": {"type": "integer", "minimum": 0, "maximum": 10},
+    "problems": {"type": "array", "items": {"type": "string"}},
+    "best_part": {"type": "string"}},
+    "required": ["score", "problems", "best_part"]}
+
+
+def review_reel(grid_path, title):
+    """Final QA: look at 9 frames of the finished reel (3×3 grid, in order) like a picky Instagram editor."""
+    with open(grid_path, "rb") as fh:
+        img = base64.b64encode(fh.read()).decode()
+    prompt = f"""You are the final quality reviewer of a 30–40 s Instagram Reel called "{title}" for a fact page.
+The image shows 9 frames of the finished video in order (left→right, top→bottom).
+Judge it like a picky Instagram editor: would it stop a scroll and look professional?
+List concrete problems only if you actually see them: unreadable or overlapping text, text cut off at the edges,
+visuals that don't match the topic, AI glitches (warped faces/hands/objects), ugly/blurry/low-res frames, black or
+empty frames, the same picture repeated too often, inconsistent style. Score 0-10 (8+ = ready to post). Reply as JSON."""
+    try:
+        r = json.loads(_chat(prompt, img, REEL_SCHEMA, timeout=420))
+        return {"score": r["score"], "problems": [p[:140] for p in r["problems"]][:6], "best_part": r["best_part"][:140]}
+    except Exception as e:
+        return {"score": None, "problems": [], "best_part": "", "error": str(e)[:120]}

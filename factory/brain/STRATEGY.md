@@ -29,6 +29,10 @@ Dug up by AI · new one daily 👇" · highlights: Start here · Animals · Spac
 - When a reel beats the account median on shares/reach AND saves/reach → make a Part 2 within 48 h.
 
 ## Cadence & posting (manual, by the owner's human)
+- **Quality bar (owner, 2026-10-04): every reel must be TOP NOTCH.** We post exactly 1 reel/day, so production time
+  is cheap — 30–60 min per reel is fine (HQ AI clips, 2 AI image variations per prompt, final QA on every reel).
+  The factory may make more than 1/day to build a buffer for days with no output; aim to keep ~7 approved-and-
+  finished reels ready. Never lower the bar to fill a slot — a dropped idea beats a mediocre post.
 - **Owner's capacity (decided 2026-10-03): 1 reel a day + 1 carousel every 2–3 days.** So the factory needs
   ~7 reels/week; quality over quantity — never lower the bar to fill a slot. Carousels reuse the reel's assets
   (post them 1–3 days after the reel, ideally on the best-performing topics).

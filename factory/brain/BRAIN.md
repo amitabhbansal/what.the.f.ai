@@ -84,6 +84,10 @@ choose ONE specific topic that is:
 - **Searchable** — people now find Reels via Instagram search (keywords beat hashtags). The topic must have a
   concrete, searchable subject name (a species, place, object, event) that goes into the caption.
 
+**Quality bar:** we post one reel a day and production time is cheap, so only propose ideas you'd honestly rate
+9/10: a hook that makes people stop, a payoff that makes them say "no way", and visuals you can name (real
+photos/footage exist or the AI can draw it convincingly). Fewer, better ideas beat more ideas.
+
 ## 2. Researcher — web search, verify every claim
 
 Use web search / fetch. For each topic gather **≥ 2 independent reputable sources** (university, government,

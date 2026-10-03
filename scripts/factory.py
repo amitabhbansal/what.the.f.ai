@@ -531,18 +531,28 @@ def ensure_chosen(slug, i):
         use_still(slug, i, next((c for c in lst if c["id"] == ch), lst[0]))
 
 
+AI_VARIANTS = 2  # FLUX renders this many seeds per prompt in ONE run (model loads once); the Art Director picks
+
+
 def add_ai_candidate(slug, i, prompt, seed):
     cd = gen_dir(slug) / "cand"
     cd.mkdir(parents=True, exist_ok=True)
-    out = cd / ("%02d-ai-%d.png" % (i, seed))
+    seeds = [seed + 1000 * k for k in range(AI_VARIANTS)]
+    base = cd / ("%02d-ai-run.png" % i)
     t = time.time()
-    note(slug, f"🎨 generating an AI image for scene {i + 1} (FLUX)")
-    run_heavy([str(MFLUX), "--model", "schnell", "--path", str(FLUX_MODEL), "--steps", "4", "--seed", str(seed),
-               "--width", "640", "--height", "1136", "--low-ram", "--prompt", prompt, "--output", str(out)], timeout=900)
-    lst = [c for c in cands(slug, i) if c["id"] != f"ai-{seed}"]
-    lst.append(dict(id=f"ai-{seed}", kind="ai", file=out.name, prompt=prompt, seed=seed))
+    note(slug, f"🎨 generating {len(seeds)} AI image variations for scene {i + 1} (FLUX)")
+    run_heavy([str(MFLUX), "--model", "schnell", "--path", str(FLUX_MODEL), "--steps", "4", "--seed", *map(str, seeds),
+               "--width", "640", "--height", "1136", "--low-ram", "--prompt", prompt, "--output", str(base)],
+              timeout=900 * len(seeds))
+    lst = [c for c in cands(slug, i) if c["id"] not in {f"ai-{s_}" for s_ in seeds}]
+    for s_ in seeds:  # mflux names multi-seed outputs <base>_seed_<n>.png (single seed: <base>.png)
+        made = next((f for f in (cd / f"{base.stem}_seed_{s_}.png", base) if f.exists()), None)
+        if made:
+            out = cd / ("%02d-ai-%d.png" % (i, s_))
+            made.replace(out)
+            lst.append(dict(id=f"ai-{s_}", kind="ai", file=out.name, prompt=prompt, seed=s_))
     save_cands(slug, i, lst)
-    log(f"  AI image {slug}/{'%02d' % i} {time.time() - t:.0f}s")
+    log(f"  AI image {slug}/{'%02d' % i}: {len(seeds)} variations in {time.time() - t:.0f}s")
 
 
 def add_stock_candidates(slug, i, query, n=4, tier="licensed"):
@@ -770,13 +780,14 @@ def run_jobs():
 
 
 MOTION_SHARE = 0.75  # aim for ~3 in 4 scenes to MOVE (stock footage first, then AI animation)
-LTX_BUDGET = 5       # max AI-animated clips per reel (~3.5 min each on this Mac; we post 1 reel/day, so time is cheap)
+LTX_BUDGET = 4       # max AI-animated clips per reel — HQ 640×1088 takes ~7.5 min each (quality > speed: 1 post/day)
+LTX_SIZE = ("1120", "640")  # -H, -W: ~2× the pixels of 448×768 → visibly sharper after upscaling to 1080×1920
 
 
 def _ltx(img, prompt, out):
     run_heavy([str(LTX), "generate", "--distilled", "--low-ram", "--model", str(LTX_MODEL), "--image", str(img),
-               "-p", prompt, "-H", "768", "-W", "448", "-f", "73", "--frame-rate", "24", "-o", str(out)],
-              env=dict(os.environ, HF_HUB_OFFLINE="1"), timeout=3600)
+               "-p", prompt, "-H", LTX_SIZE[0], "-W", LTX_SIZE[1], "-f", "73", "--frame-rate", "24", "--no-audio",
+               "-o", str(out)], env=dict(os.environ, HF_HUB_OFFLINE="1"), timeout=3600)
 
 
 def _fresh(out, img):
@@ -837,7 +848,7 @@ def gen_motion(spec):
             note(slug, f"🎥 scene {i + 1}: writing a motion prompt from the image")
             prompt = agents.motion_prompt(img, sc)
         prompt = prompt or "subtle natural motion of what is visible, gentle slow camera push-in"
-        progress(slug, step=k, detail=f"🎬 scene {i + 1}: AI animation (~2-3 min) — “{prompt[:70]}”")
+        progress(slug, step=k, detail=f"🎬 scene {i + 1}: HQ AI animation (~7-8 min) — “{prompt[:70]}”")
         t = time.time()
         try:
             _ltx(img, prompt, out)
@@ -913,6 +924,52 @@ def stage(spec_path):
     return "finishing"
 
 
+def qa_reel(slug, mp4, title):
+    """Final QA of a finished reel: technical checks (black/frozen frames, silences, loudness, length) + the Art
+    Director's look at 9 frames. Never blocks delivery — problems are logged, saved in runs.jsonl and raised as a
+    health alert so they get fixed before posting."""
+    import agents
+    r = {"issues": []}
+    def ff(vf=None, af=None):
+        args = ["ffmpeg", "-nostdin", "-hide_banner", "-i", str(mp4)]
+        args += (["-vf", vf, "-an"] if vf else ["-af", af, "-vn"]) + ["-f", "null", "-"]
+        return subprocess.run(args, capture_output=True, text=True, timeout=600).stderr
+    dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(mp4)],
+                               capture_output=True, text=True).stdout.strip() or 0)
+    r["seconds"] = round(dur, 1)
+    if not 20 <= dur <= 75:
+        r["issues"].append(f"length {dur:.0f}s (aim 30–45 s)")
+    black = [float(x) for x in re.findall(r"black_duration:([\d.]+)", ff(vf="blackdetect=d=0.3:pix_th=0.08"))]
+    if black:
+        r["issues"].append(f"{len(black)} black segment(s), longest {max(black):.1f}s")
+    frozen = [float(x) for x in re.findall(r"freeze_duration: ([\d.]+)", ff(vf="freezedetect=n=0.001:d=2.5"))]
+    if frozen:
+        r["issues"].append(f"{len(frozen)} frozen stretch(es), longest {max(frozen):.1f}s")
+    silence = [float(x) for x in re.findall(r"silence_duration: ([\d.]+)", ff(af="silencedetect=n=-45dB:d=1.2"))]
+    if silence:
+        r["issues"].append(f"{len(silence)} silent gap(s), longest {max(silence):.1f}s")
+    m = re.findall(r"I:\s+(-?[\d.]+) LUFS", ff(af="ebur128"))
+    if m:
+        r["lufs"] = float(m[-1])
+        if not -18 <= r["lufs"] <= -10:
+            r["issues"].append(f"loudness {r['lufs']} LUFS (Instagram ≈ -14)")
+    grid = mp4.with_suffix(".qa.jpg")
+    sel = "+".join(f"eq(n\\,{int(dur * 30 * k)})" for k in (0.03, 0.14, 0.26, 0.38, 0.5, 0.62, 0.74, 0.86, 0.97))
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(mp4), "-vf",
+                    f"select='{sel}',scale=300:-2,tile=3x3:padding=6", "-frames:v", "1", "-q:v", "3", str(grid)],
+                   capture_output=True)
+    if grid.exists() and agents.available():
+        v = agents.review_reel(grid, title)
+        r.update(ai_score=v.get("score"), ai_problems=v.get("problems"), best_part=v.get("best_part"))
+        agents.unload()
+    grid.unlink(missing_ok=True)
+    r["pass"] = not r["issues"] and (r.get("ai_score") is None or r["ai_score"] >= 7)
+    log(f"  🔍 QA {slug}: {'✅ pass' if r['pass'] else '⚠️ check'} · AI {r.get('ai_score')}/10"
+        + (f" · {'; '.join(r['issues'])}" if r["issues"] else "")
+        + (f" · {'; '.join(r.get('ai_problems') or [])[:200]}" if not r["pass"] and r.get("ai_problems") else ""))
+    return r
+
+
 def quality_gate(spec):
     """After every fallback (licensed photos → web → Fixer retry → AI image; footage → AI clip → still) decide if
     the reel is good enough to make. Returns a reason to DROP it, or None. Bad content hurts the page more than a
@@ -983,6 +1040,12 @@ def finish(spec_path):
         if src.exists():
             shutil.move(str(src), day / f"{slug}{ext}")
     contact = day / f"{slug}.sheet.jpg"
+    progress(slug, "render", 1, 1, "🔍 final QA: checking frames, audio and the look")
+    try:
+        qa = qa_reel(slug, day / f"{slug}.mp4", spec["title"])
+    except Exception as e:
+        log_error(f"qa {slug}", e)
+        qa = {"error": str(e)[:200]}
     try:  # carousel twin of the reel (same images + script, ~9x saves on Instagram) — never blocks the reel
         import carousel
         slides = carousel.build(spec, gen_dir(slug), day)
@@ -998,7 +1061,7 @@ def finish(spec_path):
     with HIST.open("a") as fh:
         fh.write(json.dumps({"slug": slug, "title": spec["title"], "genre": spec["genre"], "date": f"{datetime.date.today()}",
                              "file": str((day / f"{slug}.mp4").relative_to(ROOT)), "seconds": round(d, 1)}) + "\n")
-    progress_done(slug, "done", seconds=round(d, 1), mb=round((day / f"{slug}.mp4").stat().st_size / 1e6, 1))
+    progress_done(slug, "done", seconds=round(d, 1), mb=round((day / f"{slug}.mp4").stat().st_size / 1e6, 1), qa=qa)
     log(f"✓ done {slug} → {day / (slug + '.mp4')} ({d:.1f}s) · trimmed {trim_done(slug) / 1e6:.0f} MB of working files")
 
 
@@ -1437,6 +1500,9 @@ def health(as_json=False, days=7, quiet=False):
         alerts.append(f"Art Director timed out {timeouts}× — Ollama overloaded?")
     if runs and len(by("dropped")) > max(2, len(runs) // 3):
         alerts.append("many reels dropped by the quality gate — ideas may be too hard to illustrate")
+    bad_qa = [r["slug"] for r in done if (r.get("qa") or {}).get("pass") is False]
+    if bad_qa:
+        alerts.append(f"final QA flagged {len(bad_qa)} reel(s) — check before posting: {', '.join(bad_qa[-4:])}")
     if free_gb < 25:
         alerts.append(f"only {free_gb} GB disk free")
     if q["ready"] == 0 and q["proposed"] == 0:

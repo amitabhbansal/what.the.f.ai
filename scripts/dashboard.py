@@ -660,6 +660,14 @@ def library_items():
     done_specs = {p.stem: load_spec_path(p) for p in (fx.Q / "done").glob("*.json")}
     insights = {r["slug"]: r for r in insights_rows()}
     out = []
+    qa_by = {}
+    try:
+        for line in (fx.ST / "runs.jsonl").read_text().splitlines():
+            r = json.loads(line)
+            if r.get("outcome") == "done" and r.get("qa"):
+                qa_by[r["slug"]] = r["qa"]
+    except (OSError, ValueError):
+        pass
     for v in vids:
         slug = v.stem
         txt = v.with_suffix(".txt")
@@ -685,7 +693,17 @@ def library_items():
             slide_data = E(json.dumps(slides, ensure_ascii=False), quote=True)
             slide_links = "".join(f'<a class="btn ghost" href="{rel_media("out", s)}" download>{E(s.stem)}</a>' for s in car["slides"])
             car_html = f'<div class="carousel-actions"><button type="button" class="mid" data-carousel data-title="{E(spec.get("title", slug), quote=True)}" data-slides="{slide_data}">🎠 Carousel ({len(slides)})</button><button type="button" class="ghost" data-copy="{E(car["caption"], quote=True)}" data-copy-label="Carousel caption copied">Copy carousel caption</button><div class="slide-links">{slide_links}</div></div>'
-        out.append(f'<div class="card reel"><div class="poster">{poster_html}</div><div class="reel-body"><h3>{E(spec.get("title", slug))}</h3><div class="tiny muted">{E(slug)} · {E(v.parent.name)}</div>{metrics}<div class="caption-block small">{E(cap) if cap else "Caption missing."}</div><div class="hashtags">{hash_chips}</div><div class="copy-row"><button type="button" class="ghost" data-copy="{E(copy_text, quote=True)}" data-copy-label="Caption copied">Copy caption</button>{pinned_btn}{alt_btn}<a class="btn" href="{rel_media("out", v)}" download>Download</a></div>{car_html}<div class="actions"><a class="btn ghost" href="{rel_media("out", txt)}" target="_blank">Sources</a>' + pform("delete-reel", {"slug": slug}, "🗑 Delete", "no", confirm="Delete this reel and its working data? This cannot be undone.") + '</div></div></div>')
+        qa = qa_by.get(slug)
+        if qa and "pass" in qa:
+            probs = (qa.get("issues") or []) + (qa.get("ai_problems") or [])
+            look = f" · look {qa['ai_score']}/10" if qa.get("ai_score") is not None else ""
+            head = "✅ Final QA passed" if qa["pass"] else "⚠️ Check before posting"
+            items = "".join(f"<li>{E(x)}</li>" for x in probs[:4])
+            qa_html = (f'<div class="qa {"ok" if qa["pass"] else "warn"}"><b>{head}</b>{look}'
+                       + (f"<ul>{items}</ul>" if items else "") + "</div>")
+        else:
+            qa_html = ""
+        out.append(f'<div class="card reel"><div class="poster">{poster_html}</div><div class="reel-body"><h3>{E(spec.get("title", slug))}</h3><div class="tiny muted">{E(slug)} · {E(v.parent.name)}</div>{qa_html}{metrics}<div class="caption-block small">{E(cap) if cap else "Caption missing."}</div><div class="hashtags">{hash_chips}</div><div class="copy-row"><button type="button" class="ghost" data-copy="{E(copy_text, quote=True)}" data-copy-label="Caption copied">Copy caption</button>{pinned_btn}{alt_btn}<a class="btn" href="{rel_media("out", v)}" download>Download</a></div>{car_html}<div class="actions"><a class="btn ghost" href="{rel_media("out", txt)}" target="_blank">Sources</a>' + pform("delete-reel", {"slug": slug}, "🗑 Delete", "no", confirm="Delete this reel and its working data? This cannot be undone.") + '</div></div></div>')
     return out
 
 
@@ -923,6 +941,8 @@ def render_controls():
 
 ROADMAP = ROOT / "factory" / "brain" / "ROADMAP.json"
 NAV_FIX = """
+.qa{margin:8px 0;padding:8px 10px;border-radius:12px;font-size:12.5px;border:1px solid var(--line)}.qa ul{margin:6px 0 0;padding-left:18px}
+.qa.ok{background:rgba(119,227,155,.08);border-color:rgba(119,227,155,.35)}.qa.warn{background:rgba(255,184,107,.09);border-color:rgba(255,184,107,.45)}
 @media (max-width:1099px){
   .nav-wrap{position:static}
   .nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;overflow:visible;padding:4px 0 14px;scroll-snap-type:none}
