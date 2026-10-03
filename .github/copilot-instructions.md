@@ -1,0 +1,84 @@
+# what.the.f.ai — local content factory
+
+This folder runs an autonomous short-video factory (free, local stack: HyperFrames + Kokoro TTS + FLUX.1
+schnell images + LTX-2.3 motion clips, ideas/research by a scheduled Copilot agent). Install with `./setup.sh`
+(see README.md); `./setup.sh --check` shows what is missing.
+
+## When the user says "set up the automations" (fresh machine)
+
+Read `factory/brain/automations.json` and, for each entry, check `listAutomations` first (skip names that already
+exist), then `configureAutomation` with that `name`, `prompt` and `schedule`, target = this workspace folder,
+`sessionTemplate.config` = `{"mode": "autopilot", "autoApprove": "autoApprove"}`, `enabled: true`. Then run the
+Brain once (runAutomation) and confirm both are listed.
+
+## When the user says "stop" / "pause"
+
+1. `.venv/bin/python scripts/factory.py stop` (worker pauses; the current heavy step is killed and the
+   video resumes later from where it stopped).
+2. Disable the scheduled automations **"Content Factory Brain"** and **"Content Factory Strategist"**
+   (listAutomations → configureAutomation with `enabled: false`).
+3. Confirm with `.venv/bin/python scripts/factory.py status`.
+
+## When the user says "resume" / "start"
+
+1. `.venv/bin/python scripts/factory.py resume` (starts the worker if it isn't running).
+2. Enable the **"Content Factory Brain"** and **"Content Factory Strategist"** automations (`enabled: true`) and run
+   the Brain once now (runAutomation) so the queue fills immediately.
+3. Confirm with `.venv/bin/python scripts/factory.py status`.
+
+## Ideas need the user's approval
+
+The brain only *proposes* ideas (`factory/queue/proposed/`). Nothing is produced until the user approves it.
+The user reviews on the dashboard **http://127.0.0.1:8765** (start it with `.venv/bin/python scripts/factory.py dashboard`
+if it isn't running) or in chat:
+
+- "show ideas" / "what's pending" → `.venv/bin/python scripts/factory.py proposals`, and `show <slug>` for full details
+  (present title, pitch, every scene's on-screen text + voiceover + image prompt, sources, caption).
+- "approve X" / "approve all" → `.venv/bin/python scripts/factory.py approve <slug…>|all`
+- "decline X (because …)" → `.venv/bin/python scripts/factory.py decline <slug> "<reason>"`
+- "change X: …" → `.venv/bin/python scripts/factory.py revise <slug> "<what to change>"` (the brain rewrites it next run;
+  if the factory is running you may trigger the automation once so it happens now)
+- Never approve on the user's behalf.
+
+## Images need the user's approval too
+
+After an idea is approved the worker makes the voiceover and scene images (AI, or free CC0/public-domain stock
+photos when the spec has a `stock` query), then the video waits in `factory/queue/review/`. The user checks every
+scene image on the dashboard: pick another candidate, regenerate the AI image with an edited prompt, search stock
+photos, or approve. Motion clips + render happen only after "✅ All images good". Chat equivalents:
+`.venv/bin/python scripts/factory.py review`, `images-ok <slug>`, `cancel <slug> "<why>"`. Optional: a free Pexels API key in
+`factory/state/pexels.key` adds Pexels photos to stock searches.
+
+## Agents, video scenes, analytics, cleanup
+
+- Image review is done by a local Art Director agent (`scripts/agents.py`, Ollama qwen3-vl) — it scores every
+  candidate image / stock photo / stock video, a Fixer retries weak scenes, and only uncertain scenes reach the
+  user. Toggle with the dashboard header button or `.venv/bin/python scripts/factory.py set image_review auto|manual`.
+- Motion: ~half of every reel's scenes move — Pixabay stock footage first (any real scene, when the Art Director
+  rates it as relevant as the photo), then up to 3 LTX AI clips (hook first; motion prompts written by the vision
+  model; distorted clips are rejected). Live per-reel progress: `factory/state/progress.json`.
+- Layout: "cinema" (`scripts/layout_cinema.py`) — full-screen media, Instagram-safe captions, SFX + IG master.
+- Instagram analytics (read-only): `.venv/bin/python scripts/insights.py setup <TOKEN>` once, then `factory.py insights`.
+- Deleting a reel's .mp4 from output/ (or 🗑 on the dashboard) removes all its working data within a minute
+  (`factory.py cleanup` runs it now). The topic stays in history so it isn't repeated.
+
+## When the user says "status"
+
+Run `.venv/bin/python scripts/factory.py status`, summarise: running/paused, ideas awaiting approval, production queue,
+videos made, latest events, the dashboard link, and list
+the newest files in `output/factory/<date>/` (each video has `.mp4`, `.txt` caption+hashtags+sources and a
+`.sheet.jpg` contact sheet).
+
+## Layout
+
+- `scripts/factory.py` — queue, validator, worker, stop/resume/status.
+- `scripts/make_video.py` — spec → video (prep voice, build frames, render).
+- `factory/brain/BRAIN.md` — the playbook the scheduled agent follows; `genres.json` — genre rotation;
+  `automations.json` — the two scheduled Copilot automations; `brand.json`, `STRATEGY.md`, `STRATEGIST.md`.
+- `scripts/dashboard.py` — dark command-center dashboard (localhost:8765): live progress, queue controls,
+  ideas, image review, library (copy caption), analytics, activity log, failed retry.
+- `factory/queue/` — inbox → proposed → (user approves) → ready → producing → done; plus revise, declined,
+  rejected (validator), failed (production).
+- `factory/state/` — `PAUSED` flag, `history.jsonl`, `feedback.jsonl` (user decisions), `events.log`, `qa-notes.md`.
+- `assets/music/norm/*.mp3` — CC0 music beds (sources in `assets/music/SOURCES.md`).
+- `output/factory/<date>/` — finished videos.

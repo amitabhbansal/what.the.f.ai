@@ -1,0 +1,14 @@
+[
+  {
+    "name": "Content Factory Brain",
+    "schedule": {"interval": "hourly"},
+    "mode": "autopilot", "approvals": "autoApprove",
+    "prompt": "You are the brain of the what.the.f.ai content factory in this workspace. Read factory/brain/BRAIN.md completely and follow it exactly, step by step, without asking the user anything. Start with the gate: if the factory is paused, stop immediately. Otherwise: handle revision requests, learn from the user's feedback, then research (with web search) and propose new, fact-checked, fully detailed video ideas in different genres for the user's approval (never approve anything yourself), validate them with .venv/bin/python scripts/factory.py validate, then do the QA step. Finish with the 3-line summary."
+  },
+  {
+    "name": "Content Factory Strategist",
+    "schedule": {"interval": "daily", "scheduleHour": 8, "scheduleMinute": 30},
+    "mode": "autopilot", "approvals": "autoApprove",
+    "prompt": "You are the channel strategist of the what.the.f.ai content factory in this workspace (Instagram @what.the.f.ai). Read factory/brain/STRATEGIST.md completely and follow it exactly, without asking the user anything. Start with the gate (stop immediately if the factory is paused). Finish with the 4-line summary."
+  }
+]

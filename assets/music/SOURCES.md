@@ -1,0 +1,15 @@
+- cats-ukulele.mp3 — "Ukulele quiet background melody" by el_boss, freesound.org (preview 643/643565_9129912), CC0 1.0
+- foods-cute.mp3 — "Cute Happy Background Music" by Seth_Makes_Sounds, freesound.org (preview 666/666720_13228046), CC0 1.0
+- onions-taps.mp3 — "HappyTaps" by Bigvegie, freesound.org (preview 682/682158_11740799), CC0 1.0
+- pizza-commercial.mp3 — "Commercial Music I Guess" by Seth_Makes_Sounds, freesound.org (preview 655/655513_13228046), CC0 1.0
+- plane-piano.mp3 — "Spinning Piano Chords" by Jackie-makes-noise, freesound.org (preview 539/539312_10008174), CC0 1.0
+- popcorn-hiphop.mp3 — "Hip-Hop Sample 3" by Cloud-10, freesound.org (preview 536/536250_10403690), CC0 1.0
+- realai-ticking.mp3 — "tention-mounts-ticking-clock-loop-dread" by Gerent, freesound.org (preview 558/558256_556505), CC0 1.0
+- mirror-strings.mp3 — "Suspenseful Strings Music 01" by Magmi.Soundtracks, freesound.org (preview 475/475737_6900479), CC0 1.0
+- lofi-chill.mp3 — "Chill Lofi Melody Loop 95 BPM" by holizna, freesound.org (preview 629/629147_12574855), CC0 1.0
+- emotional-piano.mp3 — "Free Cinematic Emotional Piano" by deadrobotmusic, freesound.org (preview 668/668907_11532701), CC0 1.0
+- mysterious-ambient.mp3 — "Mysterious Ambient" by dlolbful, freesound.org (preview 494/494319_4594836), CC0 1.0
+- arcade-upbeat.mp3 — "Arcade Aroma" by Touda, freesound.org (preview 614/614130_5848783), CC0 1.0
+- space-ambient.mp3 — "Space ambient music fragment" by Clacksberg, freesound.org (preview 491/491288_10147508), CC0 1.0
+- retro-game.mp3 — "Retro Game Music Loop" by ProdByRey, freesound.org (preview 715/715708_13342602), CC0 1.0
+- epic-orchestra.mp3 — "Epic Orchestra" by edtijo, freesound.org (preview 218/218744_2376154), CC0 1.0

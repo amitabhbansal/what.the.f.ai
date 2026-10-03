@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# what.the.f.ai content factory — one-command setup for a Mac with Apple Silicon.
+#   ./setup.sh                   install everything (safe to re-run; skips what is already there)
+#   ./setup.sh --no-video-model  skip the AI video model (saves ~27 GB; reels use stock footage + stills only)
+#   ./setup.sh --check           only report what is installed / missing
+set -uo pipefail
+cd "$(dirname "$0")"
+ROOT="$(pwd)"
+
+VIDEO_MODEL=1; CHECK_ONLY=0
+for a in "$@"; do
+  case "$a" in
+    --no-video-model) VIDEO_MODEL=0 ;;
+    --check) CHECK_ONLY=1 ;;
+    -h|--help) sed -n 2,5p "$0"; exit 0 ;;
+    *) echo "unknown option: $a"; exit 1 ;;
+  esac
+done
+
+LTX_REPO="https://github.com/dgrauet/ltx-2-mlx.git"
+LTX_COMMIT="e42136350c43fc02fe3a6cc76ee66a33dd77e6f9"
+VLM="qwen3-vl:8b-instruct"
+MFLUX_VENV="$HOME/.venvs/mflux"
+GEMMA_DIR="$HOME/.cache/huggingface/hub/models--mlx-community--gemma-3-12b-it-4bit"
+
+bold() { printf "\n\033[1m%s\033[0m\n" "$*"; }
+ok()   { printf "  \033[32m✓\033[0m %s\n" "$*"; }
+miss() { printf "  \033[33m•\033[0m %s\n" "$*"; }
+die()  { printf "\n\033[31m✗ %s\033[0m\n" "$*"; exit 1; }
+have() { command -v "$1" >/dev/null 2>&1; }
+hf()   { uvx --quiet --from "huggingface_hub[hf_xet]" hf "$@"; }
+ollama_up() { curl -s --max-time 3 http://127.0.0.1:11434/api/tags >/dev/null 2>&1; }
+vlm_ok() { ollama list 2>/dev/null | grep -F "$VLM" >/dev/null; }
+
+check() {
+  bold "Status"
+  local all=0
+  [ "$(uname -s)/$(uname -m)" = "Darwin/arm64" ] && ok "macOS on Apple Silicon" || { miss "needs macOS on Apple Silicon (M1–M5)"; all=1; }
+  for t in brew ffmpeg node uv ollama; do have "$t" && ok "$t" || { miss "$t missing"; all=1; }; done
+  [ -x .venv/bin/python ] && .venv/bin/python -c "import kokoro_onnx, ddgs, PIL" 2>/dev/null && ok "python env (.venv)" || { miss "python env (.venv)"; all=1; }
+  [ -d node_modules/hyperframes ] && ok "HyperFrames (node_modules)" || { miss "HyperFrames (npm install)"; all=1; }
+  [ -f "$HOME/.agents/skills/faceless-explainer/SKILL.md" ] && ok "HyperFrames skills (~/.agents/skills)" || { miss "HyperFrames skills"; all=1; }
+  [ -x "$MFLUX_VENV/bin/mflux-generate" ] && ok "FLUX image generator (mflux)" || { miss "mflux"; all=1; }
+  [ -f .models/flux-schnell-4bit/transformer/config.json ] || ls .models/flux-schnell-4bit/transformer/*.safetensors >/dev/null 2>&1 \
+    && ok "FLUX model (.models/flux-schnell-4bit)" || { miss "FLUX model"; all=1; }
+  ollama_up && vlm_ok && ok "Art Director model ($VLM)" || { miss "Art Director model ($VLM) or Ollama not running"; all=1; }
+  if [ -x .tools/ltx-2-mlx/.venv/bin/ltx-2-mlx ] && [ -f .models/ltx-2.3-q4/transformer-distilled-1.1.safetensors ] && ls "$GEMMA_DIR"/snapshots/*/config.json >/dev/null 2>&1; then
+    ok "AI video model (LTX-2.3)"
+  else
+    miss "AI video model (optional — reels still work with stock footage + stills)"
+  fi
+  [ -s factory/state/pixabay.key ] && ok "Pixabay key (stock photos + footage)" || miss "Pixabay key (optional but strongly recommended — see README)"
+  [ -f factory/state/instagram.json ] && ok "Instagram analytics connected" || miss "Instagram analytics (optional — see README)"
+  return $all
+}
+
+if [ "$CHECK_ONLY" = 1 ]; then check; exit $?; fi
+
+[ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ] || die "This factory needs a Mac with Apple Silicon (M1–M5)."
+ram_gb=$(( $(sysctl -n hw.memsize) / 1073741824 ))
+free_gb=$(df -g "$ROOT" | awk 'NR==2{print $4}')
+need_gb=$([ "$VIDEO_MODEL" = 1 ] && echo 50 || echo 22)
+bold "what.the.f.ai factory setup  (RAM ${ram_gb} GB · free disk ${free_gb} GB · needs ~${need_gb} GB)"
+[ "$ram_gb" -lt 16 ] && echo "  ⚠️  Less than 16 GB RAM: image/video generation will be slow; consider --no-video-model."
+[ "$free_gb" -lt "$need_gb" ] && die "Not enough free disk space (${free_gb} GB free, ~${need_gb} GB needed)."
+
+# ── 1. system tools ──────────────────────────────────────────────────────────
+bold "1/7  System tools (Homebrew: ffmpeg, node, uv, ollama)"
+if ! have brew; then
+  die 'Homebrew is missing. Install it first (paste this in Terminal, then re-run ./setup.sh):
+  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"'
+fi
+for t in ffmpeg node uv; do have "$t" && ok "$t" || { echo "  installing $t…"; brew install "$t" || die "brew install $t failed"; }; done
+if ! have ollama; then echo "  installing ollama…"; brew install ollama || die "brew install ollama failed"; fi
+if ! ollama_up; then
+  brew services start ollama >/dev/null 2>&1 || (nohup ollama serve >/dev/null 2>&1 &)
+  for _ in $(seq 1 20); do ollama_up && break; sleep 1; done
+fi
+ollama_up && ok "ollama running" || die "Ollama is installed but not running — open the Ollama app (or run: ollama serve) and re-run."
+
+# ── 2. python env ────────────────────────────────────────────────────────────
+bold "2/7  Python environment (.venv: voice, web search, images)"
+[ -x .venv/bin/python ] || uv venv --quiet --python 3.13 .venv || die "could not create .venv"
+uv pip install --quiet --python .venv/bin/python -r requirements.txt || die "pip install failed"
+ok ".venv ready"
+
+# ── 3. HyperFrames (renderer) + skills ───────────────────────────────────────
+bold "3/7  HyperFrames renderer + skills"
+npm install --silent --no-fund --no-audit || die "npm install failed"
+mkdir -p "$HOME/.agents/skills"
+rsync -a --exclude LICENSE --exclude NOTICE.md --exclude .skill-lock.json vendor/agents-skills/ "$HOME/.agents/skills/"
+[ -f "$HOME/.agents/.skill-lock.json" ] || cp vendor/agents-skills/.skill-lock.json "$HOME/.agents/.skill-lock.json"
+npx --yes hyperframes browser ensure >/dev/null 2>&1 && ok "render browser ready" || miss "render browser will download on the first render"
+ok "skills installed to ~/.agents/skills"
+
+# ── 4. image generator ───────────────────────────────────────────────────────
+bold "4/7  AI image generator (FLUX.1 schnell, 4-bit, ~9 GB)"
+[ -x "$MFLUX_VENV/bin/mflux-generate" ] || {
+  uv venv --quiet --python 3.12 "$MFLUX_VENV" && uv pip install --quiet --python "$MFLUX_VENV/bin/python" "mflux==0.9.6"
+} || die "mflux install failed"
+if ls .models/flux-schnell-4bit/transformer/*.safetensors >/dev/null 2>&1; then ok "FLUX model present"
+else hf download dhairyashil/FLUX.1-schnell-mflux-4bit --local-dir .models/flux-schnell-4bit || die "FLUX download failed (re-run to resume)"; fi
+ok "FLUX ready"
+
+# ── 5. Art Director (vision model) ───────────────────────────────────────────
+bold "5/7  Art Director vision model ($VLM, ~6 GB)"
+vlm_ok || ollama pull "$VLM" || die "ollama pull failed (re-run to resume)"
+ok "Art Director ready"
+
+# ── 6. video model (optional) ────────────────────────────────────────────────
+bold "6/7  AI video model (LTX-2.3 q4 + Gemma text encoder, ~27 GB)"
+if [ "$VIDEO_MODEL" = 1 ]; then
+  if [ ! -d .tools/ltx-2-mlx/.git ]; then
+    mkdir -p .tools && git clone --quiet "$LTX_REPO" .tools/ltx-2-mlx || die "git clone ltx-2-mlx failed"
+  fi
+  (cd .tools/ltx-2-mlx && git fetch --quiet origin && git checkout --quiet "$LTX_COMMIT" && uv sync --quiet --python 3.11 --all-packages) \
+    || die "ltx-2-mlx install failed"
+  [ -f .models/ltx-2.3-q4/transformer-distilled-1.1.safetensors ] || hf download dgrauet/ltx-2.3-mlx-q4 \
+      --local-dir .models/ltx-2.3-q4 --include "*.json" "LICENSE" "transformer-distilled-1.1.safetensors" \
+      "connector.safetensors" "vae_decoder.safetensors" "vae_encoder.safetensors" "audio_vae.safetensors" \
+      "vocoder.safetensors" "spatial_upscaler_x2_v1_1.safetensors" || die "LTX download failed (re-run to resume)"
+  ls "$GEMMA_DIR"/snapshots/*/config.json >/dev/null 2>&1 || hf download mlx-community/gemma-3-12b-it-4bit \
+      || die "Gemma download failed (re-run to resume)"
+  ok "video model ready"
+else
+  miss "skipped (--no-video-model)"
+fi
+
+# ── 7. warm-up + keys ────────────────────────────────────────────────────────
+bold "7/7  Voice warm-up + keys"
+mkdir -p factory/state
+HYPERFRAMES_PYTHON="$ROOT/.venv/bin/python" npx hyperframes tts "Setup check." --voice af_heart --output "$ROOT/factory/state/setup-check.wav" >/dev/null 2>&1 \
+  && ok "voice (Kokoro) works" || miss "voice model will download on the first video"
+rm -f factory/state/setup-check.wav
+if [ ! -s factory/state/pixabay.key ] && [ -t 0 ]; then
+  echo "  Paste your free Pixabay API key (pixabay.com/api/docs — gives real photos + stock footage), or press Enter to skip:"
+  read -r key || true
+  [ -n "${key:-}" ] && { printf "%s" "$key" > factory/state/pixabay.key; chmod 600 factory/state/pixabay.key; ok "Pixabay key saved"; }
+fi
+
+check
+bold "Done. Start the factory with:   .venv/bin/python scripts/factory.py resume"
+echo "Then open the dashboard: http://127.0.0.1:8765"

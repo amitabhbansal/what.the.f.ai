@@ -1,0 +1,5 @@
+- whoosh1.wav — "Swosh swoosh whoosh air sound" by qubodup, freesound.org (preview 60/60026_71257), CC0 1.0
+- whoosh2.wav — "whoosh.wav" by LloydEvans09, freesound.org (preview 332/332003_2567799), CC0 1.0
+- whoosh3.wav — "Whoosh #1" by Kinoton, freesound.org (preview 427/427823_2247456), CC0 1.0
+- riser.wav — "Energy Riser" by magnuswaker, freesound.org (preview 522/522095_11537497), CC0 1.0
+- pop.wav — "Pop Click" by GameAudio, freesound.org (preview 220/220175_4100837), CC0 1.0

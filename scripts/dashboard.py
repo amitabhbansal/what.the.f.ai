@@ -1,0 +1,894 @@
+"""Modern local dashboard for the Higgsfield Instagram Reels content factory.
+
+Served only on http://127.0.0.1:8765.  The page is self-contained (inline CSS + vanilla JS),
+keeps all state-changing operations as POSTs, and polls /api/state for live updates without
+reloading the whole page.
+"""
+import datetime
+import hashlib
+import html
+import json
+import os
+import pathlib
+import re
+import secrets
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import factory as fx  # noqa: E402
+
+TOKEN = secrets.token_urlsafe(18)
+PORT = fx.DASH_PORT
+E = html.escape
+ROOT = fx.ROOT
+BRAND = ROOT / "assets" / "brand"
+MEDIA = {"music": fx.MUSIC, "out": fx.OUT, "gen": ROOT / "assets" / "gen", "assets": BRAND}
+CTYPE = {
+    ".mp3": "audio/mpeg", ".mp4": "video/mp4", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+    ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif", ".txt": "text/plain; charset=utf-8",
+    ".svg": "image/svg+xml; charset=utf-8",
+}
+QUEUE_STATES = ["proposed", "revise", "ready", "producing", "review", "finishing", "failed", "rejected", "declined", "done"]
+PHASE_LABELS = {
+    "scout": "Scout", "images": "Visuals", "review": "Your check", "clips": "AI motion",
+    "video": "Footage", "build": "Build", "render": "Render",
+}
+_CACHE = {"sys": (0, {}), "ollama": (0, {})}
+
+CSS = r"""
+:root{color-scheme:dark;--bg:#0b0d12;--bg2:#10141d;--card:#141925;--card2:#111722;--line:#283244;--line2:#354257;--text:#f5f7fb;--muted:#98a3b6;--yellow:#ffd400;--cyan:#3ad6ff;--green:#77e39b;--red:#ff6b7a;--orange:#ffb86b;--shadow:0 24px 80px rgba(0,0,0,.35);--r:22px}
+*{box-sizing:border-box} html{scroll-behavior:smooth} body{margin:0;background:radial-gradient(circle at top left,rgba(58,214,255,.12),transparent 34rem),radial-gradient(circle at 85% 0,rgba(255,212,0,.12),transparent 28rem),var(--bg);color:var(--text);font:15px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",system-ui,sans-serif}
+a{color:var(--cyan);text-decoration:none} a:hover{text-decoration:underline}.muted{color:var(--muted)}.tiny{font-size:12px}.small{font-size:13px}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}.nowrap{white-space:nowrap}.danger{color:var(--red)}
+.topbar{position:sticky;top:0;z-index:20;backdrop-filter:blur(18px);background:rgba(11,13,18,.82);border-bottom:1px solid rgba(255,255,255,.08)}
+.topbar-inner{max-width:1480px;margin:0 auto;padding:14px 20px;display:grid;grid-template-columns:auto 1fr auto;gap:16px;align-items:center}.brand{display:flex;gap:12px;align-items:center}.brand img{width:40px;height:40px;border-radius:13px;object-fit:contain;background:#080a0f;border:1px solid var(--line)}.brand h1{font-size:17px;line-height:1.1;margin:0;font-weight:900;letter-spacing:.01em}.brand span{display:block;color:var(--muted);font-size:12px;font-weight:700}#topbar-dynamic{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center}.top-actions{display:flex;gap:10px;align-items:center;justify-content:flex-end;flex-wrap:wrap}.chips{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.chip{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:5px 10px;border:1px solid var(--line);background:rgba(255,255,255,.045);border-radius:999px;color:#d9e1ee;font-size:12px;font-weight:800}.chip.good{border-color:rgba(119,227,155,.32);color:#bcf8cf;background:rgba(119,227,155,.09)}.chip.warn{border-color:rgba(255,184,107,.35);color:#ffd9ad;background:rgba(255,184,107,.09)}.chip.bad{border-color:rgba(255,107,122,.35);color:#ffc4cb;background:rgba(255,107,122,.1)}.chip.hot{border-color:rgba(255,212,0,.42);color:#fff2a1;background:rgba(255,212,0,.12)}
+button,.btn{appearance:none;border:1px solid var(--line2);background:#1a2231;color:var(--text);border-radius:13px;padding:9px 13px;font:inherit;font-weight:900;cursor:pointer;transition:transform .16s ease,border-color .16s ease,background .16s ease,opacity .16s ease;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:38px}button:hover,.btn:hover{transform:translateY(-1px);border-color:var(--cyan);text-decoration:none}button:disabled{opacity:.5;cursor:wait;transform:none}.primary{background:linear-gradient(135deg,var(--yellow),#ffad00);color:#111;border-color:#ffec78}.ok{background:linear-gradient(135deg,#86f7a9,#38d983);color:#07110b;border-color:#a3ffbd}.mid{background:linear-gradient(135deg,#48ddff,#2b92ff);color:#031018;border-color:#8febff}.no{background:linear-gradient(135deg,#ff7b89,#ff3f61);color:#190408;border-color:#ffa5af}.ghost{background:rgba(255,255,255,.04)}
+main{max-width:1480px;margin:0 auto;padding:22px 20px 90px}.nav{display:flex;gap:8px;overflow:auto;padding:2px 0 18px}.nav button{white-space:nowrap;background:rgba(255,255,255,.04)}.nav button.active{background:rgba(255,212,0,.14);border-color:var(--yellow);color:#fff4a8}.view{display:none}.view.active{display:block}.section-head{display:flex;align-items:end;justify-content:space-between;gap:12px;margin:8px 0 14px}.section-head h2{margin:0;font-size:20px}.section-head p{margin:4px 0 0;color:var(--muted)}
+.grid{display:grid;gap:16px}.grid.cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}.grid.cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.grid.cards{grid-template-columns:repeat(auto-fill,minmax(280px,1fr))}.card{background:linear-gradient(180deg,rgba(255,255,255,.055),rgba(255,255,255,.03));border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:18px;overflow:hidden}.card.tight{padding:14px}.card h3{font-size:17px;margin:0 0 8px}.title{font-size:22px;font-weight:950;letter-spacing:-.02em;margin:0}.subtitle{color:var(--muted);margin:4px 0 0}.surface{background:rgba(255,255,255,.035);border:1px solid var(--line);border-radius:16px;padding:13px}.empty{border:1px dashed var(--line2);border-radius:18px;padding:28px;text-align:center;color:var(--muted);background:rgba(255,255,255,.025)}
+.hero{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(320px,.8fr);gap:16px;margin-bottom:18px}.hero-main{position:relative;min-height:260px}.hero-main:before{content:"";position:absolute;inset:-1px;border-radius:var(--r);padding:1px;background:linear-gradient(135deg,rgba(255,212,0,.7),rgba(58,214,255,.5),transparent);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none}.big-status{display:inline-flex;align-items:center;gap:8px;padding:7px 11px;border-radius:999px;background:rgba(255,212,0,.13);color:#fff0a0;border:1px solid rgba(255,212,0,.35);font-weight:900}.progress{height:12px;background:#080b10;border:1px solid var(--line);border-radius:999px;overflow:hidden}.progress>i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--yellow),var(--cyan));border-radius:999px;transition:width .45s ease}.progress.thin{height:8px}.stepper{display:grid;grid-template-columns:repeat(7,1fr);gap:7px;margin:17px 0}.step{border:1px solid var(--line);border-radius:12px;padding:8px 5px;text-align:center;color:var(--muted);font-size:11px;font-weight:900;background:rgba(255,255,255,.035)}.step.done{color:#16210d;background:rgba(119,227,155,.9);border-color:#9df7b5}.step.current{color:#0b1017;background:var(--yellow);border-color:#ffe86a}.kv{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px}.kv div{background:rgba(0,0,0,.18);border:1px solid var(--line);border-radius:14px;padding:10px}.kv b{display:block;font-size:18px}.lane{display:grid;gap:10px}.event-list{display:grid;gap:7px}.event{padding:8px 10px;border-radius:12px;background:rgba(0,0,0,.18);border:1px solid rgba(255,255,255,.06);font-size:12px;color:#c9d3e6}.event time{color:var(--yellow);margin-right:7px}.queue-board{display:grid;grid-template-columns:repeat(5,minmax(190px,1fr));gap:12px}.column{background:rgba(255,255,255,.028);border:1px solid var(--line);border-radius:18px;padding:12px;min-height:160px}.column h3{display:flex;justify-content:space-between;gap:8px;align-items:center;margin:0 0 10px;font-size:14px}.qitem{border:1px solid rgba(255,255,255,.08);background:rgba(0,0,0,.18);border-radius:15px;padding:11px;margin:0 0 10px}.qitem b{display:block}.qmeta{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.badge{display:inline-flex;align-items:center;border-radius:999px;background:rgba(255,255,255,.07);border:1px solid var(--line);padding:2px 8px;color:#cad5e7;font-size:11px;font-weight:800}.qactions{display:flex;gap:6px;flex-wrap:wrap}.qactions button{min-height:30px;padding:5px 8px;border-radius:10px;font-size:12px}
+.idea-card{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:16px}.tags{display:flex;gap:7px;flex-wrap:wrap;margin:8px 0}.pitch{background:linear-gradient(135deg,rgba(255,212,0,.13),rgba(58,214,255,.07));border:1px solid rgba(255,212,0,.26);border-radius:16px;padding:12px;margin:12px 0}.scene-table{width:100%;border-collapse:separate;border-spacing:0 8px}.scene-table th{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);text-align:left;font-weight:900}.scene-table td{vertical-align:top;background:rgba(255,255,255,.035);border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:10px}.scene-table td:first-child{border-left:1px solid var(--line);border-radius:12px 0 0 12px;color:var(--muted);width:38px}.scene-table td:last-child{border-right:1px solid var(--line);border-radius:0 12px 12px 0}.prompt{color:#bdc6d6}.motion{color:#8eeaff}.swatch{display:inline-block;width:12px;height:12px;border-radius:50%;border:1px solid #fff5;vertical-align:-1px;margin-right:5px}mark{background:var(--yellow);color:#111;border-radius:4px;padding:0 3px}.actions{display:flex;gap:9px;flex-wrap:wrap;align-items:flex-start;margin-top:12px}form{margin:0}textarea,input.q{font:inherit;color:var(--text);background:#0a0d13;border:1px solid var(--line2);border-radius:12px;padding:10px;outline:none}textarea:focus,input.q:focus{border-color:var(--cyan);box-shadow:0 0 0 3px rgba(58,214,255,.11)}textarea{min-height:42px;resize:vertical}.idea-card textarea{width:240px;height:42px}.sources{margin:8px 0 0;padding-left:18px}.sources li{margin:5px 0;word-break:break-word}
+.review-card{margin-bottom:16px}.review-top{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}.scene{display:grid;grid-template-columns:minmax(180px,320px) minmax(0,1fr);gap:18px;padding:18px 0;border-top:1px solid var(--line)}.scene:first-of-type{border-top:0}.scene .main{width:100%;max-width:300px;aspect-ratio:9/16;height:auto;object-fit:cover;border-radius:20px;border:1px solid var(--line2);background:#080a0f;box-shadow:0 20px 50px rgba(0,0,0,.3)}.scene .main.ok{border-color:rgba(119,227,155,.9);box-shadow:0 0 0 4px rgba(119,227,155,.15),0 20px 50px rgba(0,0,0,.3)}.noimg{display:flex;align-items:center;justify-content:center;color:var(--muted)}.strip{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}.strip form button{padding:0;border-radius:14px;overflow:hidden;background:transparent;min-height:0}.strip img{width:76px;height:134px;object-fit:cover;display:block;border:2px solid transparent;border-radius:13px}.strip img.sel{border-color:var(--yellow);box-shadow:0 0 0 3px rgba(255,212,0,.2)}.cap{font-size:11px;color:var(--muted);width:86px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.status-ok{color:#98f6b4;font-weight:900}.status-wait{color:#ffd18b;font-weight:900}.scene textarea.p{width:min(520px,100%);height:66px}.scene input.q{width:min(360px,100%)}
+.library-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:16px}.reel{padding:0;overflow:hidden}.poster{position:relative;background:#080a0f;aspect-ratio:9/16}.poster img,.poster video,.play-poster{width:100%;height:100%;object-fit:cover;display:block}.play-poster{position:relative;padding:0;border:0;border-radius:0;background:#080a0f;color:var(--text);min-height:0}.play-poster:hover{transform:none}.play-poster span{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:rgba(0,0,0,.66);border:1px solid rgba(255,255,255,.22);border-radius:999px;padding:10px 14px;font-weight:950}.play-poster .placeholder{height:100%;display:flex;align-items:center;justify-content:center;color:var(--muted);background:linear-gradient(135deg,rgba(255,212,0,.12),rgba(58,214,255,.11))}.poster video{background:#000}.reel-body{padding:14px}.metric-row{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:10px 0}.metric{border-radius:12px;background:rgba(255,255,255,.045);padding:8px;text-align:center}.metric b{display:block}.copy-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}.copy-row button,.reel .btn{font-size:12px;padding:7px 9px;border-radius:11px}.table-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}.analytics-table{width:100%;min-width:760px;border-collapse:separate;border-spacing:0 8px}.analytics-table th{text-align:left;color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.08em}.analytics-table td{padding:10px;background:rgba(255,255,255,.035);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}.analytics-table td:first-child{border-left:1px solid var(--line);border-radius:12px 0 0 12px}.analytics-table td:last-child{border-right:1px solid var(--line);border-radius:0 12px 12px 0}.bar{height:9px;background:#081018;border-radius:999px;overflow:hidden;min-width:90px}.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--cyan),var(--yellow));border-radius:999px}.log-toolbar{display:flex;gap:10px;margin-bottom:12px}.log-toolbar input{flex:1;color:var(--text);background:#0a0d13;border:1px solid var(--line2);border-radius:13px;padding:10px}.logbox{display:grid;gap:6px;max-height:620px;overflow:auto}.log-line{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;border:1px solid rgba(255,255,255,.06);background:rgba(0,0,0,.2);border-radius:11px;padding:8px 10px;color:#cbd5e8}.settings-json{white-space:pre-wrap;background:#080a0f;border:1px solid var(--line);border-radius:16px;padding:14px;overflow:auto}.toast-wrap{position:fixed;right:18px;bottom:18px;z-index:50;display:grid;gap:10px}.toast{padding:12px 14px;border-radius:15px;border:1px solid var(--line2);background:#171e2c;box-shadow:var(--shadow);max-width:360px}.toast.ok{border-color:rgba(119,227,155,.45);color:#d7ffe3}.toast.bad{border-color:rgba(255,107,122,.55);color:#ffd4d9}.loading{opacity:.65;animation:pulse 1.2s infinite alternate}@keyframes pulse{to{opacity:.35}}
+@media (max-width:1100px){#topbar-dynamic{grid-template-columns:1fr}.top-actions{justify-content:flex-start}.hero,.idea-card{grid-template-columns:1fr}.queue-board{grid-template-columns:repeat(2,minmax(0,1fr))}.topbar-inner{grid-template-columns:1fr}.top-actions{justify-content:flex-start}.kv{grid-template-columns:1fr 1fr}.grid.cols-2,.grid.cols-3{grid-template-columns:1fr}}
+@media (max-width:680px){main{padding:14px 12px 80px}.topbar-inner{padding:12px}.brand h1{font-size:15px}.chips{max-height:74px;overflow:auto}.hero-main{min-height:auto}.stepper{grid-template-columns:repeat(4,1fr)}.queue-board{grid-template-columns:1fr}.scene{grid-template-columns:1fr}.review-top{display:block}.copy-row,.metric-row,.kv{grid-template-columns:1fr}.idea-card textarea{width:100%}.scene-table{font-size:12px}.scene-table th:nth-child(3),.scene-table td:nth-child(3){display:none}.title{font-size:19px}}
+"""
+
+JS = r"""
+const S = {sigs:{}, sceneVersions:{}, activeTab:localStorage.getItem('factoryTab') || 'overview', busy:false};
+const $ = (q, root=document) => root.querySelector(q);
+const $$ = (q, root=document) => [...root.querySelectorAll(q)];
+function toast(msg, ok=true){const w=$('#toasts'); const d=document.createElement('div'); d.className='toast '+(ok?'ok':'bad'); d.textContent=msg || (ok?'Done':'Something went wrong'); w.appendChild(d); setTimeout(()=>d.remove(),4200)}
+function playingWithin(el){return !!el && $$('video,audio',el).some(v=>!v.paused && !v.ended)}
+function editingWithin(el){return !!el && (el.contains(document.activeElement) && /^(TEXTAREA|INPUT|SELECT)$/.test(document.activeElement.tagName))}
+function patch(id, html, sig, force=false){const el=document.getElementById(id); if(!el) return; if(!force && S.sigs[id]===sig) return; if(!force && (playingWithin(el) || editingWithin(el) || el.dataset.busy==='1')) return; el.innerHTML=html; el.classList.remove('loading'); S.sigs[id]=sig; hydrateTabs(); applyLogFilter();}
+function hydrateTabs(){ $$('.nav button').forEach(b=>b.classList.toggle('active', b.dataset.tab===S.activeTab)); $$('.view').forEach(v=>v.classList.toggle('active', v.id==='tab-'+S.activeTab)); }
+async function state(force=false){let r,j; try{r=await fetch('/api/state',{cache:'no-store'}); j=await r.json()}catch(e){return} if(!r.ok) return;
+  for (const [id, sec] of Object.entries(j.sections)) patch(id, sec.html, sec.sig, force || id==='topbar-dynamic' || id==='hero' || id==='activity-log');
+  for (const [id, v] of Object.entries(j.scenes||{})){ const el=document.getElementById(id); if(!el) continue; const busy=editingWithin(el) || el.dataset.busy==='1'; if(el.dataset.v!==v && !busy) refreshScene(el); }
+}
+async function refreshScene(el){ if(!el) return; const id=el.id; try{ const r=await fetch(`/frag/scene?slug=${encodeURIComponent(el.dataset.slug)}&idx=${el.dataset.idx}`,{cache:'no-store'}); if(!r.ok) return; const j=await r.json(); const tmp=document.createElement('div'); tmp.innerHTML=j.html; el.replaceWith(tmp.firstElementChild); const c=document.getElementById('cnt-'+CSS.escape(el.dataset.slug)); if(c) c.textContent=`${j.ok}/${j.total} images approved`; }catch(e){} }
+document.addEventListener('click', e=>{ const tab=e.target.closest('[data-tab]'); if(tab){S.activeTab=tab.dataset.tab; localStorage.setItem('factoryTab',S.activeTab); hydrateTabs(); return} const copy=e.target.closest('[data-copy]'); if(copy){navigator.clipboard.writeText(copy.dataset.copy||'').then(()=>toast(copy.dataset.copyLabel||'Copied')).catch(()=>toast('Could not copy',false)); return} const play=e.target.closest('[data-video]'); if(play){const v=document.createElement('video'); v.controls=true; v.autoplay=true; v.preload='metadata'; v.src=play.dataset.video; play.replaceWith(v); v.play().catch(()=>{});}});
+document.addEventListener('input', e=>{ if(e.target.id==='log-filter') applyLogFilter(); });
+function applyLogFilter(){ const q=($('#log-filter')?.value || '').toLowerCase(); $$('.log-line').forEach(l=>{l.style.display=!q || l.textContent.toLowerCase().includes(q)?'':'none'}); }
+document.addEventListener('submit', async e=>{ const f=e.target; if(!(f instanceof HTMLFormElement)) return; e.preventDefault(); const path=new URL(f.action).pathname; const dangerous=['/delete-reel','/cancel','/restart-worker','/pause','/dismiss-failed']; if(dangerous.includes(path) && !confirm(f.dataset.confirm || 'Are you sure?')) return; const btn=f.querySelector('button'); if(btn?.disabled) return; const label=btn?btn.innerHTML:''; if(btn){btn.disabled=true; btn.innerHTML='⏳ Working…'} const holder=f.closest('.scene,.card,.column,#topbar-dynamic'); if(holder) holder.dataset.busy='1';
+  try{ const res=await fetch(path,{method:'POST',body:new URLSearchParams(new FormData(f)),headers:{'X-Fetch':'1'}}); const j=await res.json().catch(()=>({ok:false,msg:'Bad dashboard response'})); toast(j.msg || (j.ok?'Updated':'Action failed'), !!j.ok); const scene=f.closest('.scene'); if(scene) await refreshScene(scene); await state(true); }
+  catch(err){ toast('Dashboard not reachable', false); }
+  finally{ if(btn){btn.disabled=false; btn.innerHTML=label} if(holder) delete holder.dataset.busy; }
+});
+window.addEventListener('load',()=>{hydrateTabs(); state(true); setInterval(()=>state(false),2500);});
+"""
+
+
+def form(action, slug, label, cls="", field=None, placeholder="", confirm=""):
+    extra = f'<textarea name="note" placeholder="{E(placeholder)}" required></textarea> ' if field else ""
+    c = f' data-confirm="{E(confirm)}"' if confirm else ""
+    return (f'<form method="post" action="/{action}"{c}><input type="hidden" name="t" value="{TOKEN}">'
+            f'<input type="hidden" name="slug" value="{E(slug)}">{extra}<button class="{cls}">{label}</button></form>')
+
+
+def pform(action, fields, label, cls="", inner="", disabled=False, confirm=""):
+    hidden = "".join(f'<input type="hidden" name="{E(str(k))}" value="{E(str(v))}">' for k, v in fields.items())
+    c = f' data-confirm="{E(confirm)}"' if confirm else ""
+    return (f'<form method="post" action="/{action}"{c}><input type="hidden" name="t" value="{TOKEN}">{hidden}{inner}'
+            f'<button class="{cls}"{" disabled" if disabled else ""}>{label}</button></form>')
+
+
+def read_json(p, default=None):
+    try:
+        return json.loads(p.read_text())
+    except Exception:
+        return {} if default is None else default
+
+
+def spec_path(state, slug):
+    return fx.Q / state / f"{slug}.json"
+
+
+def load_spec_path(p):
+    try:
+        d = json.loads(p.read_text())
+        d.setdefault("slug", p.stem)
+        return d
+    except Exception:
+        return {"slug": p.stem, "title": p.stem, "genre": "?", "scenes": [], "sources": [], "hashtags": []}
+
+
+def queue_paths(state):
+    key = (lambda p: p.stat().st_mtime) if state in ("ready", "finishing", "proposed", "revise") else (lambda p: p.name)
+    return sorted((fx.Q / state).glob("*.json"), key=key)
+
+
+def queue_specs(state):
+    return [load_spec_path(p) for p in queue_paths(state)]
+
+
+def signature(obj):
+    return hashlib.md5(json.dumps(obj, sort_keys=True, default=str).encode()).hexdigest()[:12]
+
+
+def file_sig(paths):
+    data = []
+    for p in paths:
+        try:
+            data.append((str(p.relative_to(ROOT) if p.is_relative_to(ROOT) else p), p.stat().st_mtime, p.stat().st_size))
+        except Exception:
+            data.append((str(p), 0, 0))
+    return signature(data)
+
+
+def safe_link(u):
+    u = str(u)
+    return f'<a href="{E(u)}" target="_blank" rel="noopener noreferrer">{E(u)}</a>' if u.startswith(("http://", "https://")) else E(u)
+
+
+def fmt_dur(seconds):
+    if seconds is None:
+        return "—"
+    try:
+        seconds = max(0, int(seconds))
+    except Exception:
+        return "—"
+    if seconds < 60:
+        return f"{seconds}s"
+    if seconds < 3600:
+        return f"{seconds//60}m {seconds%60:02d}s"
+    return f"{seconds//3600}h {(seconds%3600)//60:02d}m"
+
+
+def now_ts():
+    return time.time()
+
+
+def rel_media(prefix, p):
+    return f'/{prefix}/' + urllib.parse.quote(str(p.relative_to(MEDIA[prefix])), safe="/")
+
+
+def status_chip(text, cls=""):
+    return f'<span class="chip {cls}">{text}</span>'
+
+
+def get_ig_status(insights):
+    cfg = fx.ST / "instagram.json"
+    if not cfg.exists():
+        return {"connected": False, "label": "Instagram not connected", "last": ""}
+    d = read_json(cfg, {})
+    user = d.get("username") or "connected"
+    last = ""
+    if insights:
+        last = max((str(v.get("synced", "")) for v in insights.values()), default="")
+    return {"connected": True, "label": f"Instagram @{user}", "last": last}
+
+
+def system_health():
+    t, val = _CACHE["sys"]
+    if now_ts() - t < 10:
+        return val
+    disk = shutil.disk_usage(ROOT)
+    disk_free_gb = disk.free / (1024 ** 3)
+    mem = {"label": "RAM —", "level": "warn"}
+    try:
+        total = int(subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True, timeout=2).strip())
+        vm = subprocess.check_output(["vm_stat"], text=True, timeout=2)
+        page_size = int(re.search(r"page size of (\d+) bytes", vm).group(1))
+        vals = {}
+        for line in vm.splitlines():
+            m = re.match(r"Pages ([^:]+):\s+([0-9.]+)", line)
+            if m:
+                vals[m.group(1)] = int(m.group(2).replace(".", "")) * page_size
+        free = vals.get("free", 0) + vals.get("inactive", 0) + vals.get("speculative", 0)
+        pct_free = free / total if total else 0
+        mem = {"label": f"RAM {free/(1024**3):.1f} GB free", "level": "good" if pct_free > .22 else "warn" if pct_free > .10 else "bad"}
+    except Exception:
+        pass
+    val = {"disk": {"label": f"Disk {disk_free_gb:.0f} GB free", "level": "good" if disk_free_gb > 40 else "warn" if disk_free_gb > 15 else "bad"}, "mem": mem}
+    _CACHE["sys"] = (now_ts(), val)
+    return val
+
+
+def ollama_status():
+    t, val = _CACHE["ollama"]
+    if now_ts() - t < 10:
+        return val
+    out = {"loaded": False, "label": "Art Director idle", "level": "warn"}
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:11434/api/ps", timeout=0.6) as r:
+            d = json.load(r)
+        names = [m.get("name") or m.get("model", "") for m in d.get("models", [])]
+        loaded = any("qwen" in n.lower() or "vl" in n.lower() for n in names)
+        out = {"loaded": loaded, "label": "Art Director loaded" if loaded else "Art Director idle", "level": "good" if loaded else "warn"}
+    except Exception:
+        out = {"loaded": False, "label": "Art Director offline", "level": "bad"}
+    _CACHE["ollama"] = (now_ts(), out)
+    return out
+
+
+def counts_snapshot():
+    return {s: len(list((fx.Q / s).glob("*.json"))) for s in QUEUE_STATES}
+
+
+def render_topbar():
+    counts = counts_snapshot()
+    paused = fx.PAUSED.exists()
+    worker = fx.worker_pid()
+    insights = read_json(fx.ST / "insights.json", {})
+    ig = get_ig_status(insights)
+    sys_h = system_health()
+    art = ollama_status()
+    ltx = fx.ltx_ready()
+    parts = [
+        status_chip("⏸ Paused" if paused else "▶ Running", "warn" if paused else "good"),
+        status_chip(f"Worker {worker}" if worker else "Worker off", "good" if worker else "bad"),
+        status_chip("Video model ready" if ltx else "Video model warming", "good" if ltx else "warn"),
+        status_chip(art["label"], art["level"]),
+        status_chip(sys_h["disk"]["label"], sys_h["disk"]["level"]),
+        status_chip(sys_h["mem"]["label"], sys_h["mem"]["level"]),
+        status_chip((ig["label"] + (f" · {ig['last']}" if ig["last"] else "")), "good" if ig["connected"] else "warn"),
+        status_chip(f"{counts['proposed']} ideas", "hot" if counts["proposed"] else ""),
+        status_chip(f"{counts['review']} checks", "hot" if counts["review"] else ""),
+        status_chip(f"{counts['ready'] + counts['finishing']} queued", ""),
+    ]
+    toggle = pform("resume" if paused else "pause", {}, "▶ Resume" if paused else "⏸ Pause", "ok" if paused else "ghost",
+                   confirm="Pause the factory after the current safe point?" if not paused else "")
+    restart = pform("restart-worker", {}, "↻ Restart worker", "ghost", confirm="Restart the worker process? The current step may be requeued.")
+    review = fx.settings().get("image_review", "auto")
+    review_btn = pform("set-review", {"mode": "manual" if review == "auto" else "auto"},
+                       "🤖 Auto review" if review == "auto" else "👤 Manual review", "mid")
+    return f'<div class="chips">{"".join(parts)}</div><div class="top-actions">{toggle}{restart}{review_btn}</div>'
+
+
+def phase_fraction(p):
+    phases = list(getattr(fx, "PHASES", [])) or list(PHASE_LABELS)
+    ph = p.get("phase") or "images"
+    idx = phases.index(ph) if ph in phases else 0
+    step = p.get("step") or 0
+    total = p.get("total") or 0
+    intra = max(0, min(1, step / total)) if total else 0
+    return max(0, min(1, (idx + intra) / max(1, len(phases))))
+
+
+def event_tail(slug=None, n=5):
+    if not fx.LOG.exists():
+        return []
+    lines = fx.LOG.read_text(errors="replace").splitlines()[-220:]
+    if slug:
+        lines = [l for l in lines if slug in l]
+    return lines[-n:]
+
+
+def render_events(lines):
+    if not lines:
+        return '<div class="empty">No recent events yet.</div>'
+    out = []
+    for line in lines:
+        ts, msg = (line[:19], line[20:]) if re.match(r"\d{4}-\d\d-\d\d ", line) else ("", line)
+        out.append(f'<div class="event"><time>{E(ts)}</time>{E(msg)}</div>')
+    return "".join(out)
+
+
+def current_spec(slug):
+    for state in ["producing", "finishing", "review", "ready", "done", "failed"]:
+        p = fx.Q / state / f"{slug}.json"
+        if p.exists():
+            return load_spec_path(p), state
+    return {"slug": slug, "title": slug, "genre": "?", "scenes": []}, "?"
+
+
+def render_stepper(current):
+    phases = list(getattr(fx, "PHASES", [])) or list(PHASE_LABELS)
+    cur_i = phases.index(current) if current in phases else -1
+    out = []
+    for i, ph in enumerate(phases):
+        cls = "current" if i == cur_i else "done" if cur_i >= 0 and i < cur_i else ""
+        out.append(f'<div class="step {cls}">{E(PHASE_LABELS.get(ph, ph.title()))}</div>')
+    return '<div class="stepper">' + "".join(out) + '</div>'
+
+
+def progress_eta(p, avgs):
+    phases = list(getattr(fx, "PHASES", [])) or list(PHASE_LABELS)
+    ph = p.get("phase")
+    if ph == "review" or ph not in phases:
+        return None
+    elapsed = now_ts() - (p.get("phase_started") or p.get("updated") or now_ts())
+    cur_avg = avgs.get(ph)
+    if not cur_avg:
+        return None
+    remain = max(0, cur_avg - elapsed)
+    for nxt in phases[phases.index(ph) + 1:]:
+        if nxt != "review":
+            remain += avgs.get(nxt, 0)
+    return remain if remain else None
+
+
+def render_hero():
+    progress = read_json(fx.PROG, {})
+    avgs = read_json(fx.PHASE_TIMES, {})
+    active_slug = None
+    for state in ["producing", "finishing", "review"]:
+        ps = queue_paths(state)
+        if ps:
+            active_slug = ps[0].stem
+            break
+    if not active_slug:
+        non_scout = [s for s, p in progress.items() if p.get("phase") != "scout"]
+        active_slug = non_scout[0] if non_scout else None
+    if active_slug:
+        spec, state = current_spec(active_slug)
+        p = progress.get(active_slug, {})
+        ph = p.get("phase") or ("review" if state == "review" else "render" if state == "finishing" else "images")
+        pct = int(phase_fraction({**p, "phase": ph}) * 100)
+        elapsed = fmt_dur(now_ts() - (p.get("started") or p.get("phase_started") or now_ts()))
+        eta = progress_eta({**p, "phase": ph}, avgs)
+        detail = p.get("detail") or ("Waiting for the next progress update…" if state == "producing" else f"In {state}")
+        step = f'{p.get("step", 0)}/{p.get("total", 0)}' if p.get("total") else "live"
+        main = f"""
+        <div class="card hero-main">
+          <span class="big-status">Now producing · {E(PHASE_LABELS.get(ph, ph.title()))}</span>
+          <h2 class="title" style="margin-top:14px">{E(spec.get('title', active_slug))}</h2>
+          <p class="subtitle">{E(spec.get('genre','?'))} · {E(active_slug)} · {E(state)}</p>
+          <div class="progress" style="margin:18px 0 8px"><i style="width:{pct}%"></i></div>
+          <div class="tiny muted">{pct}% overall · step {E(step)} · {E(detail)}</div>
+          {render_stepper(ph)}
+          <div class="kv"><div><span class="muted tiny">Elapsed</span><b>{elapsed}</b></div><div><span class="muted tiny">ETA</span><b>{fmt_dur(eta)}</b></div><div><span class="muted tiny">Scenes</span><b>{len(spec.get('scenes', []))}</b></div></div>
+        </div>"""
+        events = f'<div class="card"><h3>Latest on this reel</h3><div class="event-list">{render_events(event_tail(active_slug, 5))}</div></div>'
+    else:
+        main = '<div class="card hero-main"><span class="big-status">Idle</span><h2 class="title" style="margin-top:14px">Nothing is producing right now</h2><p class="subtitle">Approve an idea or clear reviews to feed the pipeline.</p><div class="progress" style="margin-top:18px"><i style="width:0%"></i></div></div>'
+        events = f'<div class="card"><h3>Recent activity</h3><div class="event-list">{render_events(event_tail(None, 5))}</div></div>'
+    scouts = []
+    for slug, p in progress.items():
+        if p.get("phase") == "scout":
+            spec, _ = current_spec(slug)
+            total = p.get("total") or 0
+            step = p.get("step") or 0
+            pct = int(100 * step / total) if total else 10
+            scouts.append(f'<div class="surface"><b>Scout lane · {E(spec.get("title", slug))}</b><div class="progress thin" style="margin:8px 0"><i style="width:{pct}%"></i></div><div class="tiny muted">{E(p.get("detail", "prefetching real photos"))}</div></div>')
+    scout_html = '<div class="card"><h3>Parallel scout lane</h3><div class="lane">' + ("".join(scouts[:3]) if scouts else '<div class="empty">No background scouting right now.</div>') + '</div></div>'
+    return f'<div class="hero">{main}<div class="grid">{events}{scout_html}</div></div>'
+
+
+def scene_rows(spec):
+    rows = []
+    for i, sc in enumerate(spec.get("scenes", [])):
+        txt = E(sc.get("text", ""))
+        hi = sc.get("hi")
+        if hi:
+            txt = txt.replace(E(hi), f"<mark>{E(hi)}</mark>", 1)
+        prompt = f'<div class="prompt">🖼 {E(sc.get("img", "reuses images"))}</div>' if sc.get("img") else '<div class="prompt">reuses images</div>'
+        if sc.get("stock"):
+            prompt += f'<div class="prompt">📷 {E(sc["stock"])}</div>'
+        if sc.get("motion"):
+            prompt += f'<div class="motion">🎬 {E(sc["motion"])}</div>'
+        rows.append(f'<tr><td>{i}</td><td><b>{txt}</b><div class="tiny muted">{E(sc.get("layout", ""))}</div></td><td>“{E(sc.get("vo", ""))}”</td><td>{prompt}</td></tr>')
+    if spec.get("cta"):
+        c = spec["cta"]
+        rows.append(f'<tr><td>CTA</td><td><b>{E(c.get("text", ""))}</b></td><td>“{E(c.get("vo", ""))}”</td><td><div class="prompt">reuses scene {E(str(c.get("img", 0)))}</div></td></tr>')
+    return "".join(rows)
+
+
+def idea_card(spec, revising_note=None):
+    slug = spec.get("slug", "")
+    tags = "".join(f'<span class="badge">{E(str(x))}</span>' for x in [spec.get("genre", "?"), spec.get("format", "?"), f"~{fx.est_seconds(spec):.0f}s" if spec.get("scenes") else "?s", f"{len(spec.get('scenes', []))} scenes", f"voice {spec.get('voice', '?')}"])
+    clips = sum(1 for s in spec.get("scenes", []) if s.get("motion"))
+    music_file = spec.get("music_file", "")
+    music = (f'<audio controls preload="none" src="/music/{urllib.parse.quote(music_file)}.mp3" style="height:34px;width:100%;margin-top:8px"></audio>'
+             if music_file and (fx.MUSIC / f"{music_file}.mp3").exists() else "")
+    srcs = "".join(f"<li>{safe_link(u)}</li>" for u in spec.get("sources", []))
+    hashtags = " ".join("#" + E(str(h).lstrip("#")) for h in spec.get("hashtags", []))
+    if revising_note is not None:
+        actions = f'<div class="pitch">✏️ Being revised by the brain: “{E(revising_note)}”</div>'
+    else:
+        actions = '<div class="actions">' + form("approve", slug, "✅ Approve", "ok") + form("revise", slug, "✏️ Request revision", "mid", True, "What should change?") + form("decline", slug, "🚫 Decline", "no", True, "Why? (teaches the brain)") + '</div>'
+    return f"""
+    <div class="card idea-card" id="idea-{E(slug)}">
+      <div>
+        <h3 class="title">{E(spec.get('title', slug))}</h3><div class="tags">{tags}</div>
+        <div class="pitch"><b>Why it works:</b> {E(spec.get('pitch', ''))}</div>
+        <table class="scene-table"><tr><th>#</th><th>On screen</th><th>Voiceover</th><th>Visual direction</th></tr>{scene_rows(spec)}</table>
+        {actions}
+      </div>
+      <aside class="surface">
+        <b>{E(spec.get('kicker', ''))}</b><br><span class="muted">Theme {E(spec.get('theme', ''))} · <span class="swatch" style="background:{E(spec.get('accent', '#ffd400'))}"></span>{E(spec.get('accent', ''))}</span>
+        <p><b>Music</b><br>{E(music_file)}<br><span class="muted">{E(spec.get('music', ''))}</span>{music}</p>
+        <p><b>AI motion clips</b><br>{clips}</p>
+        <p><b>Caption</b><br>{E(spec.get('caption', ''))}<br><span class="muted">{hashtags}</span></p>
+        <b>Sources</b><ul class="sources small">{srcs}</ul>
+      </aside>
+    </div>"""
+
+
+def render_ideas():
+    proposed = queue_specs("proposed")
+    revised = []
+    for p in queue_paths("revise"):
+        note = fx.Q / "revise" / f"{p.stem}.note.txt"
+        revised.append(idea_card(load_spec_path(p), note.read_text().strip() if note.exists() else ""))
+    top = '<div class="section-head"><div><h2>Ideas awaiting approval</h2><p>Approve the ones worth producing; ask for changes in plain English.</p></div>'
+    top += (form("approve", "all", f"✅ Approve all {len(proposed)}", "ok") if len(proposed) > 1 else "") + '</div>'
+    body = "".join(idea_card(s) for s in proposed) if proposed else '<div class="empty">No ideas waiting. The brain will propose more on its next run.</div>'
+    if revised:
+        body += '<div class="section-head"><div><h2>Being revised</h2><p>These are already sent back to the idea brain.</p></div></div>' + "".join(revised)
+    return top + '<div class="grid">' + body + '</div>'
+
+
+def approved_count(spec):
+    ch = fx.choices(spec["slug"])
+    idxs = fx.review_scenes(spec)
+    return sum(1 for i in idxs if ch.get("%02d" % i, {}).get("approved")), len(idxs)
+
+
+def scene_version(slug, i):
+    img = fx.gen_dir(slug) / ("%02d.png" % i)
+    blob = json.dumps([fx.cands(slug, i), fx.choices(slug).get("%02d" % i), fx.pending_jobs(slug).get(i), img.stat().st_mtime if img.exists() else 0, fx.PAUSED.exists()], sort_keys=True, default=str)
+    return hashlib.md5(blob.encode()).hexdigest()[:10]
+
+
+def candidate_img(slug, src, tip, sel):
+    return f'<img class="{sel}" src="/gen/{urllib.parse.quote(slug)}/cand/{urllib.parse.quote(src)}" title="{E(tip)}" alt="">'
+
+
+def scene_html(spec, i):
+    slug = spec["slug"]
+    sc = spec["scenes"][i]
+    lst = fx.cands(slug, i)
+    cur = fx.choices(slug).get("%02d" % i, {})
+    wait = fx.pending_jobs(slug).get(i) or []
+    chosen = cur.get("chosen") or (lst[0]["id"] if lst else None)
+    approved = cur.get("approved")
+    img = fx.gen_dir(slug) / ("%02d.png" % i)
+    v = int(img.stat().st_mtime) if img.exists() else 0
+    main = (f'<img class="main{" ok" if approved else ""}" src="/gen/{urllib.parse.quote(slug)}/{"%02d" % i}.png?v={v}" alt="">'
+            if img.exists() else '<div class="main noimg">no image yet</div>')
+    thumbs = []
+    vid_sel = cur.get("video")
+    for c in lst:
+        label = "AI" if c.get("kind") == "ai" else ("🎞 video" if c.get("kind") == "video" else f'{c.get("provider", "stock").split("/")[-1]} · {c.get("license", "")}')
+        if "score" in c:
+            label = f'🤖 {c.get("score")}/10 · ' + label
+        src = c.get("poster") or c.get("file", "")
+        tip = (c.get("reason", "") + " | " if c.get("reason") else "") + (c.get("title") or c.get("prompt", ""))
+        sel = "sel" if (c.get("id") == chosen or c.get("id") == vid_sel) else ""
+        action, fields = (("choose-video", {"slug": slug, "idx": i, "cid": c.get("id", "")}) if c.get("kind") == "video" else ("choose", {"slug": slug, "idx": i, "cid": c.get("id", "")}))
+        thumbs.append('<div>' + pform(action, fields, candidate_img(slug, src, tip, sel)) + f'<div class="cap" title="{E(label)}">{E(label)}</div>' + (f'<div class="cap"><a href="{E(c["page"])}" target="_blank" rel="noopener noreferrer">source</a></div>' if c.get("page", "").startswith("http") else "") + '</div>')
+    last_ai = next((c.get("prompt") for c in reversed(lst) if c.get("kind") == "ai" and c.get("prompt")), sc.get("img", ""))
+    paused = " — runs when resumed" if fx.PAUSED.exists() else ""
+    if wait:
+        status = f'<span class="status-wait">⏳ {" + ".join("generating AI image (~2 min)" if j == "ai" else "searching stock photos" for j in wait)}{paused}</span>'
+    else:
+        who = "🤖 Art Director" if cur.get("by") == "agent" else "you"
+        sc_txt = f' ({cur["score"]}/10)' if cur.get("score") is not None else ""
+        status = (f'<span class="status-ok">✓ approved by {who}{sc_txt}</span>' if approved else f'<span class="status-wait">needs your check{" — Art Director unsure" + sc_txt if cur.get("by") == "agent" else ""}</span>')
+        if sc.get("layout") == "video":
+            status += (' · <span class="status-ok">🎞 stock b-roll chosen</span>' if vid_sel else ' · <span class="muted">🎬 AI video clip will be generated</span>')
+    approve_btn = pform("approve-image", {"slug": slug, "idx": i, "ok": "0"}, "↩︎ Undo approval", "ghost") if approved else pform("approve-image", {"slug": slug, "idx": i, "ok": "1"}, "👍 Correct", "ok")
+    ai_btn = ("⏳ AI image in progress…", "mid", True) if "ai" in wait else ("🔄 New AI image", "mid", False)
+    st_btn = ("⏳ Searching…", "mid", True) if "stock" in wait else ("📷 Find stock photos", "mid", False)
+    return (f'<div class="scene" id="sc-{E(slug)}-{i}" data-slug="{E(slug)}" data-idx="{i}" data-v="{scene_version(slug, i)}">'
+            f'<div>{main}</div><div><b>Scene {i}</b> · <b>{E(sc.get("text", ""))}</b> · {status}<br>'
+            f'<span class="small muted">“{E(sc.get("vo", ""))}”</span>'
+            + (f'<div class="small motion">🎬 {E(sc["motion"])}</div>' if sc.get("motion") else "")
+            + f'<div class="strip">{"".join(thumbs)}</div><div class="actions">{approve_btn}</div>'
+            '<div class="actions">'
+            + pform("image-job", {"slug": slug, "idx": i, "kind": "ai"}, ai_btn[0], ai_btn[1], f'<textarea class="p" name="text">{E(last_ai)}</textarea><br>', disabled=ai_btn[2])
+            + pform("image-job", {"slug": slug, "idx": i, "kind": "stock"}, st_btn[0], st_btn[1], f'<input class="q" name="text" value="{E(sc.get("stock") or sc.get("text", ""))}"> ', disabled=st_btn[2])
+            + '</div></div></div>')
+
+
+def review_card(spec):
+    slug = spec["slug"]
+    ok, total = approved_count(spec)
+    parts = [f'<div class="card review-card" id="rv-{E(slug)}"><div class="review-top"><div><h3 class="title">🖼 {E(spec.get("title", slug))}</h3><div class="tags"><span class="badge">{E(spec.get("genre", "?"))}</span><span class="badge" id="cnt-{E(slug)}">{ok}/{total} images approved</span></div></div><div class="actions" style="margin-top:0">' + pform("images-ok", {"slug": slug}, "✅ All images good — make video", "ok") + pform("cancel", {"slug": slug}, "🚫 Cancel video", "no", confirm="Cancel this video and move it to declined?") + '</div></div><p class="small muted">Choose a thumbnail to approve it, regenerate an AI image, or search stock photos. Each scene updates live when its request finishes.</p>']
+    parts += [scene_html(spec, i) for i in fx.review_scenes(spec)]
+    parts.append('</div>')
+    return "".join(parts)
+
+
+def render_review():
+    specs = queue_specs("review")
+    head = f'<div class="section-head"><div><h2>Image review</h2><p>{len(specs)} reel{"s" if len(specs) != 1 else ""} need your eye before rendering.</p></div></div>'
+    return head + ("".join(review_card(s) for s in specs) if specs else '<div class="empty">No image checks right now. If automatic review is on, the Art Director will only stop here when unsure.</div>')
+
+
+def queue_item(spec, state, pos=None, total=None):
+    slug = spec.get("slug", "")
+    meta = f'<div class="qmeta"><span class="badge">{E(spec.get("genre", "?"))}</span><span class="badge">~{fx.est_seconds(spec):.0f}s</span>' if spec.get("scenes") else '<div class="qmeta">'
+    meta += f'<span class="badge">{len(spec.get("scenes", []))} scenes</span></div>'
+    actions = ""
+    if state in ("ready", "finishing"):
+        up_dis = pos == 0
+        down_dis = pos == (total or 1) - 1
+        actions = '<div class="qactions">' + pform("move-queue", {"state": state, "slug": slug, "how": "top"}, "Top", "ghost", disabled=up_dis) + pform("move-queue", {"state": state, "slug": slug, "how": "up"}, "↑", "ghost", disabled=up_dis) + pform("move-queue", {"state": state, "slug": slug, "how": "down"}, "↓", "ghost", disabled=down_dis) + pform("cancel", {"slug": slug}, "Cancel", "no", confirm="Cancel this queued reel?") + '</div>'
+    elif state == "review":
+        actions = '<div class="qactions"><button type="button" class="mid" data-tab="review">Review images</button></div>'
+    return f'<div class="qitem"><b>{E(spec.get("title", slug))}</b><div class="tiny muted">{E(slug)}</div>{meta}{actions}</div>'
+
+
+def render_queue():
+    cols = []
+    mapping = [("proposed", "Ideas to approve"), ("ready", "Approved queue"), ("producing", "Producing"), ("review", "Needs your check"), ("done", "Done today")]
+    today = f"{datetime.date.today()}"
+    for state, label in mapping:
+        specs = queue_specs(state)
+        if state == "done":
+            specs = [s for s in specs if str(s.get("date", today)) == today or (fx.OUT / today / f"{s.get('slug')}.mp4").exists()][-8:]
+        items = []
+        for i, s in enumerate(specs[:16]):
+            items.append(queue_item(s, state, i, len(specs)))
+        if state == "ready":
+            fins = queue_specs("finishing")
+            for i, s in enumerate(fins):
+                items.insert(0, queue_item(s, "finishing", i, len(fins)).replace('<div class="qmeta">', '<div class="qmeta"><span class="badge">render next</span>'))
+        cols.append(f'<div class="column"><h3>{E(label)} <span class="badge">{len(specs) if state != "ready" else len(specs)+len(queue_specs("finishing"))}</span></h3>' + ("".join(items) if items else '<div class="empty small">Empty</div>') + '</div>')
+    return '<div class="section-head"><div><h2>Pipeline board</h2><p>Oldest approved item runs next. Move a queued reel up when timing matters.</p></div></div><div class="queue-board">' + "".join(cols) + '</div>'
+
+
+def parse_caption_file(txt):
+    if not txt.exists():
+        return "", ""
+    body = txt.read_text(errors="replace").strip()
+    cap = body.split("Sources:")[0].strip()
+    return cap, body
+
+
+def insights_rows():
+    data = read_json(fx.ST / "insights.json", {})
+    rows = []
+    for slug, d in data.items():
+        m = d.get("metrics", {})
+        awt = (m.get("ig_reels_avg_watch_time") or 0) / 1000
+        dur = d.get("seconds") or 0
+        rows.append({"slug": slug, "title": d.get("title") or slug, "genre": d.get("genre", "?"), "views": m.get("views") or 0, "reach": m.get("reach") or 0, "avg_watch": awt, "watch_pct": (100 * awt / dur) if dur else None, "skip": m.get("reels_skip_rate"), "shares": m.get("shares") or 0, "saves": m.get("saved") or 0, "permalink": d.get("permalink"), "synced": d.get("synced")})
+    rows.sort(key=lambda r: (r["views"], r["shares"], r["saves"]), reverse=True)
+    return rows
+
+
+def library_items():
+    vids = sorted(fx.OUT.glob("*/*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
+    done_specs = {p.stem: load_spec_path(p) for p in (fx.Q / "done").glob("*.json")}
+    insights = {r["slug"]: r for r in insights_rows()}
+    out = []
+    for v in vids:
+        slug = v.stem
+        txt = v.with_suffix(".txt")
+        cap, full = parse_caption_file(txt)
+        spec = done_specs.get(slug, {})
+        cover = v.with_suffix(".cover.jpg")
+        sheet = v.with_suffix(".sheet.jpg")
+        poster = cover if cover.exists() else sheet if sheet.exists() else None
+        poster_html = (f'<button type="button" class="play-poster" data-video="{rel_media("out", v)}"><img src="{rel_media("out", poster)}" alt=""><span>▶ Play</span></button>' if poster else f'<button type="button" class="play-poster" data-video="{rel_media("out", v)}"><div class="placeholder">No cover yet</div><span>▶ Play</span></button>')
+        ins = insights.get(slug)
+        metrics = ""
+        if ins:
+            metrics = f'<div class="metric-row"><div class="metric"><b>{ins["views"]}</b><span class="tiny muted">views</span></div><div class="metric"><b>{ins["shares"]}</b><span class="tiny muted">shares</span></div><div class="metric"><b>{ins["saves"]}</b><span class="tiny muted">saves</span></div></div>'
+        pinned = spec.get("pinned_comment") or (spec.get("cta") or {}).get("vo", "")
+        out.append(f'<div class="card reel"><div class="poster">{poster_html}</div><div class="reel-body"><h3>{E(spec.get("title", slug))}</h3><div class="tiny muted">{E(slug)} · {E(v.parent.name)}</div>{metrics}<p class="small">{E(cap.splitlines()[0] if cap else "")}</p><div class="copy-row"><button type="button" class="ghost" data-copy="{E(cap, quote=True)}" data-copy-label="Caption copied">Copy caption</button><button type="button" class="ghost" data-copy="{E(pinned, quote=True)}" data-copy-label="Pinned comment copied">Copy pinned</button></div><div class="actions"><a class="btn" href="{rel_media("out", v)}" download>Download</a><a class="btn ghost" href="{rel_media("out", txt)}" target="_blank">Sources</a>' + pform("delete-reel", {"slug": slug}, "🗑 Delete", "no", confirm="Delete this reel and its working data? This cannot be undone.") + '</div></div></div>')
+    return out
+
+
+def render_library():
+    items = library_items()
+    return '<div class="section-head"><div><h2>Library</h2><p>Finished reels for manual posting. Copy captions exactly as generated.</p></div></div>' + (f'<div class="library-grid">{"".join(items[:60])}</div>' if items else '<div class="empty">No rendered reels yet.</div>')
+
+
+def render_analytics():
+    rows = insights_rows()
+    if not rows:
+        connected = (fx.ST / "instagram.json").exists()
+        msg = "Connected, but no synced reel insights yet. Run scripts/insights.py sync or wait for the worker's scheduled sync." if connected else "Instagram analytics are not connected. Run: .venv/bin/python scripts/insights.py setup <ACCESS_TOKEN>. The dashboard never displays the token."
+        return f'<div class="section-head"><div><h2>Analytics</h2><p>Views, watch time, skip rate, shares and saves.</p></div></div><div class="empty">{E(msg)}</div>'
+    max_views = max(1, max(r["views"] for r in rows))
+    tr = []
+    for r in rows:
+        watch = "—" if r["watch_pct"] is None else f'{r["watch_pct"]:.0f}%'
+        skip = "—" if r["skip"] is None else f'{float(r["skip"]):.1f}%'
+        title = safe_link(r["permalink"]) if r.get("permalink") else E(r["title"])
+        tr.append(f'<tr><td><b>{E(r["title"][:90])}</b><div class="tiny muted">{E(r["slug"])} · {E(r["genre"])} · synced {E(str(r.get("synced") or ""))}</div></td><td><b>{r["views"]}</b><div class="bar"><i style="width:{int(100*r["views"]/max_views)}%"></i></div></td><td>{r["avg_watch"]:.1f}s<br><span class="tiny muted">{watch} watched</span></td><td>{skip}</td><td>{r["shares"]}</td><td>{r["saves"]}</td><td>{title}</td></tr>')
+    return '<div class="section-head"><div><h2>Analytics</h2><p>Sorted by views. Higher saves/shares usually mean topics worth repeating.</p></div></div><div class="card table-scroll"><table class="analytics-table"><tr><th>Reel</th><th>Views</th><th>Avg watch</th><th>Skip</th><th>Shares</th><th>Saves</th><th>Post</th></tr>' + "".join(tr) + '</table></div>'
+
+
+def render_log():
+    lines = fx.LOG.read_text(errors="replace").splitlines()[-180:] if fx.LOG.exists() else []
+    return '<div class="logbox">' + ("".join(f'<div class="log-line">{E(l)}</div>' for l in reversed(lines)) if lines else '<div class="empty">No log events yet.</div>') + '</div>'
+
+
+def failed_first_line(slug, state="failed"):
+    p = fx.Q / state / f"{slug}.errors.txt"
+    try:
+        return p.read_text(errors="replace").strip().splitlines()[0][:260]
+    except Exception:
+        return ""
+
+
+def render_failed():
+    rows = []
+    for p in queue_paths("failed"):
+        spec = load_spec_path(p)
+        choices = fx.gen_dir(p.stem) / "choices.json"
+        retry_target = "finishing" if choices.exists() else "ready"
+        rows.append(f'<div class="card"><h3>{E(spec.get("title", p.stem))}</h3><div class="tiny muted">{E(p.stem)} · retry goes to {retry_target}</div><p class="danger">{E(failed_first_line(p.stem))}</p><div class="actions">' + pform("retry-failed", {"slug": p.stem}, "↻ Retry", "ok") + pform("dismiss-failed", {"slug": p.stem}, "Dismiss", "no", confirm="Move this failed item to declined?") + '</div></div>')
+    for p in queue_paths("rejected"):
+        spec = load_spec_path(p)
+        rows.append(f'<div class="card"><h3>Rejected spec · {E(spec.get("title", p.stem))}</h3><p class="danger">{E(failed_first_line(p.stem, "rejected"))}</p></div>')
+    return '<div class="section-head"><div><h2>Failed items</h2><p>Retry sends finished-image reels to render, otherwise back to the approved queue.</p></div></div>' + (f'<div class="grid cards">{"".join(rows)}</div>' if rows else '<div class="empty">No failures. Nice.</div>')
+
+
+def render_settings():
+    st = fx.settings()
+    review = st.get("image_review", "auto")
+    toggle = pform("set-review", {"mode": "manual" if review == "auto" else "auto"}, "Switch to manual" if review == "auto" else "Switch to automatic", "mid")
+    return f'<div class="section-head"><div><h2>Settings</h2><p>Control what needs your review. Other settings are read-only here.</p></div></div><div class="grid cols-2"><div class="card"><h3>Image review</h3><p class="subtitle">Currently <b>{E(review)}</b>. Automatic means the Art Director approves strong visuals and only flags weak ones.</p>{toggle}</div><div class="card"><h3>Current settings</h3><pre class="settings-json">{E(json.dumps(st, indent=2, sort_keys=True))}</pre></div></div>'
+
+
+def page():
+    return f'''<!doctype html><html><head><meta charset="utf-8"><title>what.the.f.ai · Content Factory</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="/assets/mark.png"><style>{CSS}</style></head><body>
+<header class="topbar"><div class="topbar-inner"><div class="brand"><img src="/assets/mark.png" alt=""><div><h1>what.the.f.ai · Content Factory</h1><span>local command center for Reels</span></div></div><div id="topbar-dynamic" class="loading"><div class="chips"><span class="chip">Loading factory…</span></div></div></div></header>
+<main><nav class="nav"><button data-tab="overview">Overview</button><button data-tab="ideas">Ideas</button><button data-tab="review">Review</button><button data-tab="library">Library</button><button data-tab="analytics">Analytics</button><button data-tab="activity">Activity</button><button data-tab="failed">Failed</button><button data-tab="settings">Settings</button></nav>
+<section id="tab-overview" class="view"><div id="hero" class="loading"></div><div id="queue-board" class="loading"></div></section>
+<section id="tab-ideas" class="view"><div id="ideas-section" class="loading"></div></section>
+<section id="tab-review" class="view"><div id="review-section" class="loading"></div></section>
+<section id="tab-library" class="view"><div id="library-section" class="loading"></div></section>
+<section id="tab-analytics" class="view"><div id="analytics-section" class="loading"></div></section>
+<section id="tab-activity" class="view"><div class="section-head"><div><h2>Activity log</h2><p>Live tail of events.log.</p></div></div><div class="log-toolbar"><input id="log-filter" placeholder="Filter log lines…"></div><div id="activity-log" class="loading"></div></section>
+<section id="tab-failed" class="view"><div id="failed-section" class="loading"></div></section>
+<section id="tab-settings" class="view"><div id="settings-section" class="loading"></div></section>
+</main><div id="toasts" class="toast-wrap"></div><script>{JS}</script><noscript><main><div class="empty">This dashboard needs JavaScript for live updates.</div></main></noscript></body></html>'''
+
+
+def api_state():
+    scenes = {}
+    for p in (fx.Q / "review").glob("*.json"):
+        spec = load_spec_path(p)
+        for i in fx.review_scenes(spec):
+            scenes[f"sc-{spec['slug']}-{i}"] = scene_version(spec["slug"], i)
+    sections = {
+        "topbar-dynamic": {"html": render_topbar(), "sig": signature([counts_snapshot(), fx.PAUSED.exists(), fx.worker_pid(), fx.ltx_ready(), fx.settings(), get_ig_status(read_json(fx.ST / "insights.json", {})), system_health(), ollama_status()])},
+        "hero": {"html": render_hero(), "sig": signature([read_json(fx.PROG, {}), [p.name for s in ("producing", "finishing", "review") for p in queue_paths(s)], event_tail(None, 8), now_ts() // 2])},
+        "queue-board": {"html": render_queue(), "sig": file_sig([p for s in ["proposed", "ready", "producing", "review", "finishing", "done"] for p in queue_paths(s)])},
+        "ideas-section": {"html": render_ideas(), "sig": file_sig([p for s in ["proposed", "revise"] for p in queue_paths(s)] + list((fx.Q / "revise").glob("*.note.txt")))},
+        "review-section": {"html": render_review(), "sig": signature([[(p.name, p.stat().st_mtime) for p in queue_paths("review")], fx.settings().get("image_review")])},
+        "library-section": {"html": render_library(), "sig": file_sig(list(fx.OUT.glob("*/*.mp4")) + list(fx.OUT.glob("*/*.txt")) + list(fx.OUT.glob("*/*.jpg")) + list((fx.Q / "done").glob("*.json")) + [fx.ST / "insights.json"])},
+        "analytics-section": {"html": render_analytics(), "sig": file_sig([fx.ST / "insights.json", fx.ST / "instagram.json"])},
+        "activity-log": {"html": render_log(), "sig": file_sig([fx.LOG])},
+        "failed-section": {"html": render_failed(), "sig": file_sig([p for s in ["failed", "rejected"] for p in list((fx.Q / s).glob("*.json")) + list((fx.Q / s).glob("*.errors.txt"))])},
+        "settings-section": {"html": render_settings(), "sig": file_sig([fx.ST / "settings.json"])},
+    }
+    return {"sections": sections, "scenes": scenes, "token": TOKEN}
+
+
+def reorder_queue(state, slug, how):
+    if state not in ("ready", "finishing"):
+        return False, "that queue cannot be reordered"
+    paths = queue_paths(state)
+    names = [p.stem for p in paths]
+    if slug not in names:
+        return False, "not in that queue"
+    i = names.index(slug)
+    item = paths.pop(i)
+    if how == "top":
+        paths.insert(0, item)
+    elif how == "up" and i > 0:
+        paths.insert(i - 1, item)
+    elif how == "down" and i < len(paths):
+        paths.insert(i + 1, item)
+    else:
+        paths.insert(i, item)
+    mtimes = [p.stat().st_mtime for p in paths if p.exists()]
+    base = (min(mtimes) if mtimes else time.time()) - len(paths) - 5
+    for n, p in enumerate(paths):
+        os.utime(p, (base + n, base + n))
+    return True, "Queue order updated"
+
+
+def retry_failed(slug):
+    src = fx.Q / "failed" / f"{slug}.json"
+    if not src.exists():
+        return False, "not failed"
+    dst_state = "finishing" if (fx.gen_dir(slug) / "choices.json").exists() else "ready"
+    dst = fx.Q / dst_state / src.name
+    shutil.move(str(src), dst)
+    (fx.Q / "failed" / f"{slug}.errors.txt").unlink(missing_ok=True)
+    os.utime(dst)
+    fx.log(f"↻ retry requested for {slug} → {dst_state}")
+    return True, f"Retry queued in {dst_state}"
+
+
+def dismiss_failed(slug):
+    src = fx.Q / "failed" / f"{slug}.json"
+    if not src.exists():
+        return False, "not failed"
+    shutil.move(str(src), fx.Q / "declined" / src.name)
+    err = fx.Q / "failed" / f"{slug}.errors.txt"
+    reason = "dismissed failed item from dashboard"
+    if err.exists():
+        reason += ": " + err.read_text(errors="replace").strip().splitlines()[0][:240]
+        err.unlink(missing_ok=True)
+    (fx.Q / "declined" / f"{slug}.reason.txt").write_text(reason + "\n")
+    fx.feedback(slug, "dismissed-failed", reason)
+    fx.log(f"🚫 dismissed failed {slug}")
+    return True, "Moved to declined"
+
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _host_ok(self):
+        return self.headers.get("Host", "") in (f"127.0.0.1:{PORT}", f"localhost:{PORT}")
+
+    def _send(self, code, body=b"", ctype="text/html; charset=utf-8", extra=None):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cache-Control", "no-store")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def do_HEAD(self):
+        return self.do_GET()
+
+    def do_GET(self):
+        if not self._host_ok():
+            return self._send(403, b"forbidden")
+        parsed = urllib.parse.urlparse(self.path)
+        path = urllib.parse.unquote(parsed.path)
+        if path == "/":
+            return self._send(200, page().encode())
+        if path in ("/api/state", "/state"):
+            return self._send(200, json.dumps(api_state()).encode(), "application/json")
+        if path == "/frag/scene":
+            qs = urllib.parse.parse_qs(parsed.query)
+            slug, idx = (qs.get("slug") or [""])[0], (qs.get("idx") or [""])[0]
+            f = fx.Q / "review" / f"{slug}.json"
+            if re.fullmatch(r"[a-z0-9-]+", slug) and idx.isdigit() and f.exists():
+                spec = load_spec_path(f)
+                if int(idx) in fx.review_scenes(spec):
+                    ok, total = approved_count(spec)
+                    return self._send(200, json.dumps({"html": scene_html(spec, int(idx)), "ok": ok, "total": total}).encode(), "application/json")
+            return self._send(404, b"{}", "application/json")
+        parts = path.strip("/").split("/", 1)
+        if len(parts) == 2 and parts[0] in MEDIA:
+            base = MEDIA[parts[0]].resolve()
+            f = (base / parts[1]).resolve()
+            if base in f.parents and f.is_file() and f.suffix.lower() in CTYPE:
+                return self._file(f)
+        return self._send(404, b"not found")
+
+    def _file(self, f):
+        size = f.stat().st_size
+        rng = self.headers.get("Range")
+        start, end = 0, size - 1
+        if rng and rng.startswith("bytes="):
+            a, _, b = rng[6:].partition("-")
+            try:
+                start = int(a) if a else max(0, size - int(b))
+                end = int(b) if a and b else size - 1
+            except ValueError:
+                start, end = 0, size - 1
+            end = min(end, size - 1)
+        self.send_response(206 if rng else 200)
+        self.send_header("Content-Type", CTYPE[f.suffix.lower()])
+        self.send_header("Content-Length", str(max(0, end - start + 1)))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Cache-Control", "no-store")
+        if rng:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        try:
+            with f.open("rb") as fh:
+                fh.seek(start)
+                left = end - start + 1
+                while left > 0:
+                    chunk = fh.read(min(262144, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def do_POST(self):
+        if not self._host_ok():
+            return self._send(403, b"forbidden")
+        n = int(self.headers.get("Content-Length", 0) or 0)
+        data = urllib.parse.parse_qs(self.rfile.read(min(n, 20000)).decode())
+        g = lambda k: (data.get(k) or [""])[0]
+        if g("t") != TOKEN:
+            return self._send(403, b"bad token - reload the page")
+        action, slug, note = self.path.strip("/"), g("slug"), g("note").strip()
+        if slug and slug != "all" and not re.fullmatch(r"[a-z0-9-]+", slug):
+            return self._send(400, b"bad slug")
+        idx = g("idx")
+        ok, msg = True, "Updated"
+        try:
+            if action == "approve":
+                done = fx.approve(["all"] if slug == "all" else [slug]); msg = f"Approved {len(done)} idea(s)"
+            elif action == "choose" and idx.isdigit():
+                ok = fx.choose_image(slug, int(idx), g("cid")); msg = "Image selected" if ok else "Candidate not found"
+            elif action == "approve-image" and idx.isdigit():
+                fx.approve_image(slug, int(idx), g("ok") == "1"); msg = "Scene updated"
+            elif action == "image-job" and idx.isdigit():
+                if g("kind") in (fx.pending_jobs(slug).get(int(idx)) or []):
+                    ok, msg = False, "That request is already running for this scene."
+                else:
+                    ok = fx.request_image_job(slug, int(idx), g("kind"), g("text")); msg = "Request queued" if ok else "Please type a prompt / search words first."
+            elif action == "choose-video" and idx.isdigit():
+                ch = fx.choices(slug); cur = ch.get("%02d" % int(idx), {}); cur["video"] = None if cur.get("video") == g("cid") else g("cid"); ch["%02d" % int(idx)] = cur; fx._save_choices(slug, ch); msg = "Video choice updated"
+            elif action == "set-review" and g("mode") in ("auto", "manual"):
+                fx.set_setting("image_review", g("mode")); msg = f"Image review set to {g('mode')}"
+            elif action == "delete-reel":
+                deleted = 0
+                for v in fx.OUT.glob(f"*/{slug}.mp4"):
+                    v.unlink(); deleted += 1
+                fx.janitor(); msg = "Reel deleted" if deleted else "Reel file not found"
+            elif action == "images-ok":
+                ok, msg = fx.images_done(slug, all_ok=True)
+            elif action == "cancel":
+                ok = fx.cancel_video(slug, "cancelled from dashboard"); msg = "Video cancelled" if ok else "Could not cancel"
+            elif action == "decline":
+                ok = fx.decline(slug, note); msg = "Idea declined" if ok else "Could not decline"
+            elif action == "revise":
+                ok = fx.request_revision(slug, note); msg = "Revision requested" if ok else "Please enter a revision note"
+            elif action == "pause":
+                fx.stop(); msg = "Pause requested"
+            elif action == "resume":
+                fx.resume(); msg = "Factory resumed"
+            elif action == "restart-worker":
+                pid = fx.worker_pid()
+                if pid:
+                    os.kill(pid, signal.SIGTERM)
+                    time.sleep(1.0)
+                new = fx.start_worker(); msg = f"Worker started ({new})"
+            elif action == "move-queue":
+                ok, msg = reorder_queue(g("state"), slug, g("how"))
+            elif action == "retry-failed":
+                ok, msg = retry_failed(slug)
+            elif action == "dismiss-failed":
+                ok, msg = dismiss_failed(slug)
+            else:
+                ok, msg = False, "Unknown action"
+        except Exception as e:
+            ok, msg = False, str(e).splitlines()[0][:300]
+        if self.headers.get("X-Fetch") == "1":
+            return self._send(200, json.dumps({"ok": bool(ok), "msg": msg}).encode(), "application/json")
+        self._send(303, b"", extra={"Location": "/"})
+
+
+if __name__ == "__main__":
+    fx.DASH_PIDF.write_text(str(os.getpid()))
+    try:
+        ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()
+    finally:
+        fx.DASH_PIDF.unlink(missing_ok=True)

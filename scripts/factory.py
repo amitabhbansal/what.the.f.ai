@@ -1,0 +1,1310 @@
+"""Higgsfield content factory — queue, worker and controls.
+
+  .venv/bin/python scripts/factory.py status [--json]   # what's running, queue depth, recent output
+  .venv/bin/python scripts/factory.py stop             # pause everything (current heavy step is killed + requeued)
+  .venv/bin/python scripts/factory.py resume           # unpause and start the worker if needed
+  .venv/bin/python scripts/factory.py validate FILE    # check a brain-written spec; good → queue/proposed, bad → queue/rejected
+  .venv/bin/python scripts/factory.py proposals        # ideas waiting for your approval (full details: show SLUG)
+  .venv/bin/python scripts/factory.py show SLUG        # one idea, every detail
+  .venv/bin/python scripts/factory.py approve SLUG… | all      # approved ideas go to production (queue/ready)
+  .venv/bin/python scripts/factory.py decline SLUG "reason"    # never made; reason teaches the brain
+  .venv/bin/python scripts/factory.py revise SLUG "what to change"   # brain rewrites it on its next run
+  .venv/bin/python scripts/factory.py feedback [N]     # your recent decisions (the brain learns from these)
+  .venv/bin/python scripts/factory.py review           # videos waiting for image review
+  .venv/bin/python scripts/factory.py images-ok SLUG   # approve all of a video's images (rest is easier on the dashboard)
+  .venv/bin/python scripts/factory.py cancel SLUG "why"   # drop an approved video
+  .venv/bin/python scripts/factory.py dashboard        # start the approval dashboard (http://127.0.0.1:8765)
+  .venv/bin/python scripts/factory.py next-genres N    # least-recently-used genres (for the brain agent)
+  .venv/bin/python scripts/factory.py history [N]      # recent topics (for de-duplication)
+  .venv/bin/python scripts/factory.py music            # available CC0 music beds
+  .venv/bin/python scripts/factory.py worker           # the production loop (started by `resume`)
+
+Lifecycle: inbox → (validator) → proposed → (YOU approve idea) → ready → [voice + images] → review
+          → (YOU approve every scene image: AI, free stock, or regenerate) → finishing → [clips, render] → done
+                       ↘ rejected (fix + resubmit)   ↘ declined / revise (brain rewrites)
+State (factory/state/): PAUSED, worker.pid, dashboard.pid, history.jsonl, feedback.jsonl, events.log.
+Heavy work runs strictly one-at-a-time (FLUX, LTX, render) so a 16 GB Mac stays alive; light work
+(voiceover for the next video) runs alongside it.
+"""
+import json, os, re, signal, shutil, subprocess, sys, time, datetime, pathlib, threading
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+F = ROOT / "factory"
+Q = F / "queue"
+ST = F / "state"
+for d in ["inbox", "proposed", "revise", "declined", "ready", "producing", "review", "finishing", "jobs", "failed", "rejected", "done"]:
+    (Q / d).mkdir(parents=True, exist_ok=True)
+ST.mkdir(parents=True, exist_ok=True)
+PAUSED = ST / "PAUSED"
+PIDF = ST / "worker.pid"
+HIST = ST / "history.jsonl"
+LOG = ST / "events.log"
+FEEDBACK = ST / "feedback.jsonl"
+DASH_PIDF = ST / "dashboard.pid"
+DASH_PORT = 8765
+FORMATS = {"explainer", "myth-vs-fact", "x-explained-with-y", "quiz", "ranking", "story", "listicle", "comparison"}
+MAX_PENDING = 6
+OUT = ROOT / "output" / "factory"
+MUSIC = ROOT / "assets" / "music" / "norm"
+LTX = ROOT / ".tools" / "ltx-2-mlx" / ".venv" / "bin" / "ltx-2-mlx"
+LTX_MODEL = ROOT / ".models" / "ltx-2.3-q4"
+MFLUX = pathlib.Path.home() / ".venvs" / "mflux" / "bin" / "mflux-generate"
+FLUX_MODEL = ROOT / ".models" / "flux-schnell-4bit"
+GENRES = json.loads((F / "brain" / "genres.json").read_text()) if (F / "brain" / "genres.json").exists() else []
+THEMES = {"pastel", "editorial", "warm", "dark"}
+VOICES = {"af_heart", "af_nova", "af_sky", "am_adam", "am_michael", "bf_emma", "bf_isabella", "bm_george"}
+LAYOUTS = {None, "hook", "photo", "video", "trio", "countdown", "answer", "letter"}
+current = {"proc": None}
+PY = str(ROOT / ".venv" / "bin" / "python") if (ROOT / ".venv" / "bin" / "python").exists() else sys.executable
+
+
+def log(msg):
+    line = f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S} {msg}"
+    print(line, flush=True)
+    with LOG.open("a") as fh:
+        fh.write(line + "\n")
+
+
+# ─────────── live progress (read by the dashboard) ───────────
+# factory/state/progress.json  {slug: {phase, step, total, detail, started, phase_started, updated}}
+# factory/state/phase_times.json  rolling average seconds per phase → ETA in the UI
+PROG = ST / "progress.json"
+PHASE_TIMES = ST / "phase_times.json"
+PHASES = ["scout", "images", "review", "video", "clips", "build", "render"]
+_plock = threading.Lock()
+
+
+def _read_json(p, default):
+    try:
+        return json.loads(p.read_text())
+    except Exception:
+        return default
+
+
+def _write_json(p, d):
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(d, indent=1))
+    tmp.replace(p)
+
+
+def progress(slug, phase=None, step=None, total=None, detail=None):
+    """Record what a job is doing now. Only the given fields change; a new phase closes the previous one's timer."""
+    now = time.time()
+    with _plock:
+        d = _read_json(PROG, {})
+        p = d.setdefault(slug, {"started": now})
+        if phase and phase != p.get("phase"):
+            _close_phase(p, now)
+            p.update(phase=phase, phase_started=now, step=0, total=0, detail="")
+        if step is not None:
+            p["step"] = step
+        if total is not None:
+            p["total"] = total
+        if detail is not None:
+            p["detail"] = str(detail)[:160]
+        p["updated"] = now
+        _write_json(PROG, d)
+
+
+def note(slug, detail):
+    progress(slug, detail=detail)
+
+
+def _close_phase(p, now):
+    ph, t0 = p.get("phase"), p.get("phase_started")
+    if not ph or not t0 or ph == "review" or now - t0 < 2:
+        return
+    avg = _read_json(PHASE_TIMES, {})
+    old = avg.get(ph)
+    avg[ph] = round(now - t0 if old is None else 0.7 * old + 0.3 * (now - t0), 1)
+    _write_json(PHASE_TIMES, avg)
+
+
+def progress_done(slug):
+    now = time.time()
+    with _plock:
+        d = _read_json(PROG, {})
+        if slug in d:
+            _close_phase(d.pop(slug), now)
+            _write_json(PROG, d)
+
+
+def worker_pid():
+    try:
+        pid = int(PIDF.read_text())
+        os.kill(pid, 0)
+        return pid
+    except Exception:
+        return None
+
+
+def history():
+    if not HIST.exists():
+        return []
+    return [json.loads(l) for l in HIST.read_text().splitlines() if l.strip()]
+
+
+# ─────────────────────────── spec validation ───────────────────────────
+def words(s):
+    return len(re.findall(r"[A-Za-z0-9']+", s))
+
+
+def validate_spec(spec):
+    errs = []
+    need = ["slug", "title", "genre", "format", "pitch", "theme", "accent", "voice", "speed", "kicker", "music_file", "scenes",
+            "sources", "caption", "hashtags"]
+    for k in need:
+        if k not in spec:
+            errs.append(f"missing field: {k}")
+    if errs:
+        return errs
+    if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", spec["slug"]):
+        errs.append("slug must be kebab-case")
+    if spec["format"] not in FORMATS:
+        errs.append(f"format must be one of {sorted(FORMATS)}")
+    if not (10 <= words(spec["pitch"]) <= 70):
+        errs.append("pitch must be 10–70 words: why this will make people stop scrolling, who it's for")
+    if spec["theme"] not in THEMES:
+        errs.append(f"theme must be one of {sorted(THEMES)}")
+    if not re.fullmatch(r"#[0-9A-Fa-f]{6}", spec["accent"]):
+        errs.append("accent must be #RRGGBB")
+    if spec["voice"] not in VOICES:
+        errs.append(f"voice must be one of {sorted(VOICES)}")
+    if not (0.85 <= float(spec["speed"]) <= 1.1):
+        errs.append("speed must be 0.85–1.1")
+    if not (MUSIC / f"{spec['music_file']}.mp3").exists():
+        errs.append(f"music_file not found; choose from: {', '.join(p.stem for p in MUSIC.glob('*.mp3'))}")
+    if GENRES and spec["genre"] not in [g["id"] for g in GENRES]:
+        errs.append("genre must be an id from factory/brain/genres.json")
+    if len(spec["sources"]) < 2 or not all(str(u).startswith("http") for u in spec["sources"]):
+        errs.append("need ≥2 source URLs (http…) backing the facts")
+    sc = spec["scenes"]
+    if not (6 <= len(sc) <= 10):
+        errs.append("need 6–10 scenes (a new visual every 2–4 s)")
+    total = 0
+    clips = 0
+    for i, s in enumerate(sc):
+        lay = s.get("layout")
+        if lay not in LAYOUTS:
+            errs.append(f"scene {i}: unknown layout {lay}")
+        if words(s.get("text", "")) > 6 or not s.get("text"):
+            errs.append(f"scene {i}: on-screen text must be 1–6 words")
+        v = words(s.get("vo", ""))
+        total += v
+        if not (3 <= v <= 18):
+            errs.append(f"scene {i}: voiceover must be 3–18 words (got {v}) — split long lines into two scenes")
+        if lay in (None, "hook", "photo", "video") and not s.get("img"):
+            errs.append(f"scene {i}: needs an img prompt")
+        if s.get("visual") not in (None, "real", "concept"):
+            errs.append(f"scene {i}: visual must be 'real' or 'concept'")
+        if s.get("stock") is not None and not (1 <= words(str(s["stock"])) <= 8):
+            errs.append(f"scene {i}: stock must be a 1–8 word photo search query")
+        if s.get("img") and words(s["img"]) > 25:
+            errs.append(f"scene {i}: img prompt has {words(s['img'])} words — keep it ≤ 25 (one subject, one action, one setting, style)")
+        bad = [w for w in ("cutaway", "diagram", "infographic", "split image", "split-screen", "labeled", "labelled", "versus",
+                           "side by side", "chart", "graph", "map of", "timeline") if s.get("img") and w in s["img"].lower()]
+        if bad:
+            errs.append(f"scene {i}: img prompt uses {bad} — FLUX can't draw diagrams/split layouts; show ONE concrete thing instead")
+        if s.get("img") and "no text" not in s["img"].lower():
+            errs.append(f"scene {i}: img prompt must include 'no text'")
+        if s.get("hi") and s["hi"].lower().strip("?.!,") not in s["text"].lower():
+            errs.append(f"scene {i}: hi word must appear in text")
+        if s.get("motion"):
+            clips += 1
+            if not s.get("img"):
+                errs.append(f"scene {i}: motion needs an img to animate")
+    if spec.get("cta"):
+        total += words(spec["cta"].get("vo", ""))
+        if words(spec["cta"].get("text", "")) > 6:
+            errs.append("cta text must be ≤6 words")
+    if not (55 <= total <= 110):
+        errs.append(f"total voiceover must be 55–110 words for a 25–40 s video (got {total})")
+    vids = [i for i, s in enumerate(sc) if s.get("layout") == "video"]
+    if not vids:
+        errs.append('at least 1 scene must be a full-screen video scene: "layout": "video" + "broll" (stock footage search) and/or "motion"')
+    if len(vids) > 3:
+        errs.append("at most 3 scenes may force full-screen video (layout video); other real scenes still get stock footage via broll")
+    for i in vids:
+        if not sc[i].get("img"):
+            errs.append(f"scene {i}: video scenes still need an img (fallback + source for the AI clip)")
+    for i, s_ in enumerate(sc):
+        if s_.get("broll") is not None and not (1 <= words(str(s_["broll"])) <= 6):
+            errs.append(f"scene {i}: broll must be a 1–6 word stock-footage search")
+    if clips > 4:
+        errs.append("at most 4 scenes may have a motion clip (each takes ~2-3 min of the video model)")
+    if not (3 <= len(spec["hashtags"]) <= 5):
+        errs.append("3–5 hashtags (Instagram treats more as spam; they classify, not boost)")
+    if len(spec.get("caption", "")) > 0 and len(spec["caption"].split("\n")[0]) > 160:
+        errs.append("caption first line ≤ 160 chars — the hook must sit in the first ~55 characters")
+    seen = {h["slug"] for h in history()} | {p.stem for d in ["proposed", "declined", "ready", "producing", "review", "finishing", "done"]
+                                              for p in (Q / d).glob("*.json")}
+    if spec["slug"] in seen:
+        errs.append("slug already used — pick a different topic/slug")
+    fix_of = re.match(r"FIX of ([a-z0-9-]+)", spec["pitch"])
+    for other in known_titles():
+        if fix_of and other["slug"] == fix_of.group(1):
+            continue  # a QA fix of an existing video is meant to share its topic
+        if other["slug"] != spec["slug"] and too_similar(spec["title"], other["title"]):
+            errs.append(f"topic too close to existing '{other['title']}' ({other['where']}) — pick a different topic")
+            break
+    return errs
+
+
+STOP = set("""a an the and or of in on to for from by with without is are was were be do does did why how what when where who
+which this that these those your you we our it its it's can could make makes made real really actually explained explain
+fact facts truth secret secrets weird strange amazing things thing everyday world science nature history inside happens
+happen before after animals animal people human humans body vs versus""".split())
+
+
+def tokens(t):
+    return {w.rstrip("s") for w in re.findall(r"[a-z0-9']+", t.lower()) if len(w) >= 3 and w not in STOP}
+
+
+def too_similar(a, b):
+    import difflib
+    ta, tb = tokens(a), tokens(b)
+    if difflib.SequenceMatcher(None, a.lower(), b.lower()).ratio() >= 0.72:
+        return True
+    if ta and tb and len(ta & tb) / len(ta | tb) >= 0.5:
+        return True
+    return any(len(w) >= 6 for w in ta & tb)
+
+
+def known_titles():
+    out = [dict(slug=h["slug"], title=h["title"], where="already made") for h in history()]
+    for d, where in [("proposed", "awaiting approval"), ("ready", "approved"), ("producing", "in production"), ("review", "in image review"),
+                     ("finishing", "in production"), ("declined", "you declined")]:
+        for p in (Q / d).glob("*.json"):
+            try:
+                out.append(dict(slug=p.stem, title=json.loads(p.read_text())["title"], where=where))
+            except Exception:
+                pass
+    return out
+
+
+def cmd_validate(path):
+    p = pathlib.Path(path)
+    try:
+        spec = json.loads(p.read_text())
+    except Exception as e:
+        print(f"✗ not valid JSON: {e}")
+        return 1
+    errs = validate_spec(spec)
+    if errs:
+        dst = Q / "rejected" / p.name
+        shutil.move(str(p), dst)
+        (dst.with_suffix(".errors.txt")).write_text("\n".join(errs) + "\n")
+        print("✗ rejected:\n- " + "\n- ".join(errs))
+        return 1
+    shutil.move(str(p), Q / "proposed" / f"{spec['slug']}.json")
+    for leftover in [Q / "revise" / f"{spec['slug']}.json", Q / "revise" / f"{spec['slug']}.note.txt",
+                     Q / "rejected" / f"{spec['slug']}.json", Q / "rejected" / f"{spec['slug']}.errors.txt"]:
+        leftover.unlink(missing_ok=True)
+    log(f"💡 proposed {spec['slug']} [{spec['genre']}] — waiting for approval")
+    print(f"✓ proposed {spec['slug']} (waiting for the user's approval)")
+    return 0
+
+
+# ─────────────────────────── approval ───────────────────────────
+def feedback(slug, action, note=""):
+    try:
+        spec = json.loads(next(p for d in ["ready", "declined", "revise", "proposed"] for p in [Q / d / f"{slug}.json"] if p.exists()).read_text())
+    except StopIteration:
+        spec = {}
+    with FEEDBACK.open("a") as fh:
+        fh.write(json.dumps({"time": f"{datetime.datetime.now():%Y-%m-%d %H:%M}", "slug": slug, "action": action, "note": note,
+                             "title": spec.get("title", ""), "genre": spec.get("genre", ""), "format": spec.get("format", "")}) + "\n")
+
+
+def proposals():
+    out = []
+    for p in sorted((Q / "proposed").glob("*.json"), key=lambda p: p.stat().st_mtime):
+        try:
+            out.append(json.loads(p.read_text()))
+        except Exception:
+            pass
+    return out
+
+
+def approve(slugs):
+    if slugs == ["all"]:
+        slugs = [s["slug"] for s in proposals()]
+    done = []
+    for slug in slugs:
+        src = Q / "proposed" / f"{slug}.json"
+        if not src.exists():
+            print(f"✗ {slug}: not awaiting approval")
+            continue
+        dst = Q / "ready" / src.name
+        shutil.move(str(src), dst)
+        os.utime(dst)  # production order = approval order
+        feedback(slug, "approved")
+        log(f"✅ approved {slug}")
+        done.append(slug)
+    return done
+
+
+def decline(slug, reason=""):
+    src = Q / "proposed" / f"{slug}.json"
+    if not src.exists():
+        return False
+    shutil.move(str(src), Q / "declined" / src.name)
+    (Q / "declined" / f"{slug}.reason.txt").write_text(reason + "\n")
+    feedback(slug, "declined", reason)
+    log(f"🚫 declined {slug}" + (f": {reason}" if reason else ""))
+    return True
+
+
+def request_revision(slug, note):
+    src = Q / "proposed" / f"{slug}.json"
+    if not src.exists() or not note.strip():
+        return False
+    shutil.move(str(src), Q / "revise" / src.name)
+    (Q / "revise" / f"{slug}.note.txt").write_text(note.strip() + "\n")
+    feedback(slug, "revise", note)
+    log(f"✏️  revision requested for {slug}: {note[:120]}")
+    return True
+
+
+def est_seconds(spec):
+    w = sum(words(s.get("vo", "")) for s in spec["scenes"]) + words((spec.get("cta") or {}).get("vo", ""))
+    return round(w / 2.6 + 0.3 * (len(spec["scenes"]) + 1), 0)
+
+
+def show(spec):
+    print(f"\n━━ {spec['title']}  ({spec['slug']})")
+    print(f"   genre {spec['genre']} · format {spec['format']} · ~{est_seconds(spec):.0f}s · voice {spec['voice']} · "
+          f"theme {spec['theme']} {spec['accent']} · music {spec['music_file']}")
+    print(f"   Pitch: {spec['pitch']}")
+    for i, sc in enumerate(spec["scenes"]):
+        print(f"   {i}. [{sc['text']}]  “{sc['vo']}”" + ("  🎬 motion" if sc.get("motion") else ""))
+        if sc.get("img"):
+            print(f"      img: {sc['img']}")
+        if sc.get("motion"):
+            print(f"      motion: {sc['motion']}")
+    if spec.get("cta"):
+        print(f"   CTA: [{spec['cta']['text']}]  “{spec['cta']['vo']}”")
+    print(f"   Caption: {spec['caption']}  " + " ".join("#" + h.lstrip("#") for h in spec["hashtags"]))
+    print("   Sources: " + "  ".join(spec["sources"]))
+
+
+# ─────────────────────────── production ───────────────────────────
+def run_heavy(cmd, cwd=ROOT, env=None, timeout=None):
+    """Run one heavy job; abort promptly if the factory gets paused."""
+    if PAUSED.exists():
+        raise InterruptedError
+    try:
+        import agents
+        agents.unload()  # never share RAM between the vision model and FLUX / LTX / render
+    except Exception:
+        pass
+    p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    current["proc"] = p
+    start = time.time()
+    out = []
+    try:
+        while True:
+            try:
+                o, _ = p.communicate(timeout=5)
+                out.append(o or "")
+                break
+            except subprocess.TimeoutExpired:
+                if PAUSED.exists():
+                    os.killpg(p.pid, signal.SIGTERM)
+                    p.wait()
+                    raise InterruptedError
+                if timeout and time.time() - start > timeout:
+                    os.killpg(p.pid, signal.SIGTERM)
+                    p.wait()
+                    raise RuntimeError(f"timeout after {timeout}s: {' '.join(map(str, cmd[:3]))}")
+    finally:
+        current["proc"] = None
+    text = "".join(out)
+    if p.returncode != 0:
+        raise RuntimeError(f"{' '.join(map(str, cmd[:4]))} failed:\n{text[-1500:]}")
+    return text
+
+
+# ─────────── scene images: candidates (AI + free stock) → user review ───────────
+# assets/gen/<slug>/cand/NN.json   candidate list (written by the worker only)
+# assets/gen/<slug>/choices.json   {"NN": {"chosen": id, "approved": bool}} (written by the dashboard only)
+# assets/gen/<slug>/NN.png         the chosen image (used by the video build)
+def gen_dir(slug):
+    return ROOT / "assets" / "gen" / slug
+
+
+def review_scenes(spec):
+    return [i for i, s in enumerate(spec["scenes"]) if s.get("img") or s.get("stock")]
+
+
+def cands(slug, i):
+    f = gen_dir(slug) / "cand" / ("%02d.json" % i)
+    return json.loads(f.read_text()) if f.exists() else []
+
+
+def save_cands(slug, i, lst):
+    d = gen_dir(slug) / "cand"
+    d.mkdir(parents=True, exist_ok=True)
+    tmp = d / ("%02d.json.tmp" % i)
+    tmp.write_text(json.dumps(lst, indent=1))
+    tmp.replace(d / ("%02d.json" % i))
+
+
+def choices(slug):
+    f = gen_dir(slug) / "choices.json"
+    return json.loads(f.read_text()) if f.exists() else {}
+
+
+def ensure_chosen(slug, i):
+    """Make NN.png exist (defaults to the first candidate until the user picks one)."""
+    out = gen_dir(slug) / ("%02d.png" % i)
+    lst = cands(slug, i)
+    if not out.exists() and lst:
+        ch = choices(slug).get("%02d" % i, {}).get("chosen")
+        c = next((c for c in lst if c["id"] == ch), lst[0])
+        shutil.copy(gen_dir(slug) / "cand" / c["file"], out)
+
+
+def add_ai_candidate(slug, i, prompt, seed):
+    cd = gen_dir(slug) / "cand"
+    cd.mkdir(parents=True, exist_ok=True)
+    out = cd / ("%02d-ai-%d.png" % (i, seed))
+    t = time.time()
+    note(slug, f"🎨 generating an AI image for scene {i + 1} (FLUX)")
+    run_heavy([str(MFLUX), "--model", "schnell", "--path", str(FLUX_MODEL), "--steps", "4", "--seed", str(seed),
+               "--width", "640", "--height", "1136", "--low-ram", "--prompt", prompt, "--output", str(out)], timeout=900)
+    lst = [c for c in cands(slug, i) if c["id"] != f"ai-{seed}"]
+    lst.append(dict(id=f"ai-{seed}", kind="ai", file=out.name, prompt=prompt, seed=seed))
+    save_cands(slug, i, lst)
+    log(f"  AI image {slug}/{'%02d' % i} {time.time() - t:.0f}s")
+
+
+def add_stock_candidates(slug, i, query, n=4, tier="licensed"):
+    import stock
+    lst = cands(slug, i)
+    start = 1 + max([int(c["id"].split("-")[1]) for c in lst if c["kind"] == "stock"] or [0])
+    note(slug, f"🔎 scene {i + 1}: searching {'the web' if tier == 'web' else 'free photo libraries'} for “{query}”")
+    found = stock.search(query, gen_dir(slug) / "cand", "%02d" % i, n=n, start=start,
+                         exclude={c.get("url") for c in lst if c.get("url")}, tier=tier)
+    save_cands(slug, i, cands(slug, i) + found)
+    log(f"  {'web' if tier == 'web' else 'stock'} {slug}/{'%02d' % i} “{query}”: {len(found)} photo(s)")
+    return found
+
+
+SETTINGS = ST / "settings.json"
+
+
+def settings():
+    d = {"image_review": "auto"}
+    if SETTINGS.exists():
+        try:
+            d.update(json.loads(SETTINGS.read_text()))
+        except Exception:
+            pass
+    return d
+
+
+def set_setting(k, v):
+    d = settings()
+    d[k] = v
+    SETTINGS.write_text(json.dumps(d, indent=1))
+
+
+def is_video_scene(sc):
+    return sc.get("layout") == "video"
+
+
+def _score_new(spec, i):
+    """Art Director: score every candidate of scene i that hasn't been judged yet."""
+    import agents
+    lst = cands(spec["slug"], i)
+    changed = False
+    if any((c.get("score") or 0) >= 8.5 for c in lst if c["kind"] in ("ai", "stock")) and not any(
+            c["kind"] == "video" and c.get("score") is None for c in lst):
+        return lst  # already have an excellent picture — don't spend time judging the rest
+    judged = 0
+    order = sorted(lst, key=lambda c: (c["kind"] != "video", c["kind"] != "stock", -(c.get("score") or 0)))
+    for c in order:
+        if c.get("score") is not None or c.get("judge_errors", 0) >= 2:
+            continue
+        if judged >= 4 or (c["kind"] != "video" and any((x.get("score") or 0) >= 8.5 for x in lst if x["kind"] in ("ai", "stock"))):
+            continue
+        if PAUSED.exists():
+            raise InterruptedError
+        path = gen_dir(spec["slug"]) / "cand" / c["file"]
+        note(spec["slug"], f"🧐 scene {i + 1}: Art Director judging {c['kind']} {c['id']}")
+        v = agents.judge(path, spec["scenes"][i], spec["title"], kind="video" if c["kind"] == "video" else "image")
+        if v.get("score") is None:
+            c["judge_errors"] = c.get("judge_errors", 0) + 1
+            c.pop("score", None)
+            log(f"  ⚠️ {spec['slug']}/{'%02d' % i}: Art Director timed out on {c['id']}")
+        else:
+            c.update(v)
+            c.pop("judge_errors", None)
+        changed = True
+        judged += 1
+    if changed:
+        save_cands(spec["slug"], i, lst)
+    return lst
+
+
+def _best(lst, kinds=("ai", "stock")):
+    pool = [c for c in lst if c["kind"] in kinds and c.get("score") is not None]
+    return max(pool, key=lambda c: c["score"]) if pool else None
+
+
+def scene_visual(sc):
+    """'real' = an actual thing that exists (species, place, person, object, event) → real photos/footage first,
+    AI only as the last resort. 'concept' = abstract/hypothetical/stylised → AI image first."""
+    return sc.get("visual") or ("real" if (sc.get("stock") or sc.get("broll")) else "concept")
+
+
+def direct_scene(spec, i):
+    """Asset Scout + Art Director + Fixer for one scene. Returns (chosen_id, score or None, video_id or None)."""
+    import agents
+    slug, sc = spec["slug"], spec["scenes"][i]
+    agent = agents.available()
+    real = scene_visual(sc) == "real"
+
+    def best():
+        b = _best(cands(slug, i))
+        return b, (b["score"] if b else -1)
+
+    def judge():
+        return _score_new(spec, i) if agent else cands(slug, i)
+
+    def good():
+        return agent and best()[1] >= agents.ACCEPT
+
+    query = sc.get("stock") or sc.get("broll")
+    if real and not query and agent:
+        fix = agents.rethink(sc, spec["title"], [])
+        query = fix["stock_query"] if fix else None
+    # 1) real topics: free-licence libraries → web images → Fixer (new search) → AI last
+    if real and query:
+        if not any(c["kind"] == "stock" for c in cands(slug, i)):
+            add_stock_candidates(slug, i, query)
+        judge()
+        if agent and not good():
+            add_stock_candidates(slug, i, query, n=3, tier="web")
+            judge()
+        if agent and not good():
+            fix = agents.rethink(sc, spec["title"], _attempts(slug, i))
+            if fix:
+                log(f"  🔧 {slug}/{'%02d' % i}: new search “{fix['stock_query']}”")
+                add_stock_candidates(slug, i, fix["stock_query"], n=3)
+                if not good():
+                    add_stock_candidates(slug, i, fix["stock_query"], n=2, tier="web")
+                judge()
+        if sc.get("img") and (not agent and not cands(slug, i) or agent and best()[1] < agents.GOOD_ENOUGH + 1) \
+                and not any(c["kind"] == "ai" for c in cands(slug, i)):
+            log(f"  🎨 {slug}/{'%02d' % i}: no good real image — AI as last resort")
+            add_ai_candidate(slug, i, sc["img"], 7 + i)
+            judge()
+    # 2) concepts: AI first, stock as an alternative, Fixer retries
+    else:
+        if sc.get("img") and not any(c["kind"] == "ai" for c in cands(slug, i)):
+            add_ai_candidate(slug, i, sc["img"], 7 + i)
+        judge()
+        if agent and not good() and query:
+            add_stock_candidates(slug, i, query, n=3)
+            judge()
+        if agent and not good():
+            fix = agents.rethink(sc, spec["title"], _attempts(slug, i))
+            if fix:
+                log(f"  🔧 {slug}/{'%02d' % i}: simpler prompt “{fix['ai_prompt'][:60]}…”")
+                add_ai_candidate(slug, i, fix["ai_prompt"], 100 + 10 * i)
+                judge()
+    # stock footage: forced video scenes + every real scene (real motion beats a still with a slow zoom)
+    video_id = None
+    vq = sc.get("broll") or query
+    if (is_video_scene(sc) or real) and vq:
+        if not any(c["kind"] == "video" for c in cands(slug, i)):
+            import stock
+            note(slug, f"🎞 scene {i + 1}: searching stock footage “{vq}”")
+            found = stock.search_videos(vq, gen_dir(slug) / "cand", "%02d" % i, n=3 if is_video_scene(sc) else 2)
+            save_cands(slug, i, cands(slug, i) + found)
+            log(f"  🎞 b-roll {slug}/{'%02d' % i} “{vq}”: {len(found)} clip(s)")
+        if agent:
+            judge()
+            bv = _best(cands(slug, i), ("video",))
+            bp = _best(cands(slug, i))
+            # a forced video scene takes any good clip; elsewhere footage must be about as relevant as the best still
+            need = agents.ACCEPT if is_video_scene(sc) else max(agents.ACCEPT, (bp["score"] if bp else 0) - 1.0)
+            video_id = bv["id"] if bv and bv["score"] >= need else None
+    lst = cands(slug, i)
+    b = _best(lst) if agent else None
+    if b and real:  # real topics: an authentic photo beats a slightly higher-scored AI look-alike
+        floor = max(b["score"] - 1.5, agents.ACCEPT - 1)
+        reals = [c for c in lst if c["kind"] == "stock" and c.get("score") is not None and c["score"] >= floor]
+        b = max(reals, key=lambda c: c["score"]) if reals else b
+    pick = b or next((c for c in lst if c["kind"] in ("stock", "ai")), None)
+    return (pick["id"] if pick else None), (b["score"] if b else None), video_id
+
+
+def _attempts(slug, i):
+    return [f'{c["kind"]} “{c.get("query") or c.get("prompt", "")[:80]}” → {c.get("score")}/10: {c.get("reason", "")}'
+            for c in cands(slug, i) if c["kind"] in ("ai", "stock")]
+
+
+def stage_images(spec):
+    """Prepare every scene's visuals. Returns the list of scenes that need a human look (empty = all confident)."""
+    import agents
+    slug = spec["slug"]
+    agent = agents.available()
+    auto = agent and settings()["image_review"] == "auto"
+    flagged = []
+    ch = choices(slug)
+    todo = review_scenes(spec)
+    for k, i in enumerate(todo):
+        progress(slug, "images", k, len(todo), f"scene {i + 1}: finding the best visual")
+        while run_jobs():  # the user's review requests always jump the queue
+            pass
+        cid, score, vid = direct_scene(spec, i)
+        key = "%02d" % i
+        if cid and not ch.get(key, {}).get("by") == "user":
+            ok = auto and score is not None and score >= agents.GOOD_ENOUGH
+            ch[key] = {"chosen": cid, "approved": ok, "by": "agent", "score": score, "video": vid}
+            _save_choices(slug, ch)
+            shutil.copy(gen_dir(slug) / "cand" / next(c["file"] for c in cands(slug, i) if c["id"] == cid), gen_dir(slug) / f"{key}.png")
+            if agent:
+                log(f"  🤖 {slug}/{key}: picked {cid} ({score}/10)" + (f" + b-roll {vid}" if vid else "") +
+                    ("" if ok else " — needs your look"))
+        ensure_chosen(slug, i)
+        if not ch.get(key, {}).get("approved"):
+            flagged.append(i)
+    return flagged if auto else review_scenes(spec)
+
+
+def run_jobs():
+    """Regenerate / stock-search requests from the image review. Returns True if a job ran."""
+    jobs = sorted((Q / "jobs").glob("*.json"), key=lambda p: p.stat().st_mtime)
+    if not jobs:
+        return False
+    j = json.loads(jobs[0].read_text())
+    try:
+        if j["type"] == "ai":
+            add_ai_candidate(j["slug"], j["idx"], j["prompt"], int(time.time()) % 100000)
+        elif j["type"] == "stock":
+            if not add_stock_candidates(j["slug"], j["idx"], j["query"]):
+                log(f"  no free stock photos found for “{j['query']}”")
+        ensure_chosen(j["slug"], j["idx"])
+        import agents
+        spec_p = next((Q / d / f"{j['slug']}.json" for d in ("review", "producing", "finishing", "ready") if (Q / d / f"{j['slug']}.json").exists()), None)
+        if spec_p and agents.available():
+            _score_new(json.loads(spec_p.read_text()), j["idx"])
+    except InterruptedError:
+        raise
+    except Exception as e:
+        log(f"  job failed ({j['type']} {j['slug']}/{j['idx']}): {str(e)[-200:]}")
+    jobs[0].unlink(missing_ok=True)
+    return True
+
+
+MOTION_SHARE = 0.5   # aim for at least half of the scenes to MOVE (stock footage or AI animation)
+LTX_BUDGET = 3       # max AI-animated clips per reel (~2-3 min each on this Mac)
+
+
+def _ltx(img, prompt, out):
+    run_heavy([str(LTX), "generate", "--distilled", "--low-ram", "--model", str(LTX_MODEL), "--image", str(img),
+               "-p", prompt, "-H", "768", "-W", "448", "-f", "73", "--frame-rate", "24", "-o", str(out)],
+              env=dict(os.environ, HF_HUB_OFFLINE="1"), timeout=3600)
+
+
+def _fresh(out, img):
+    return out.exists() and img.exists() and out.stat().st_mtime > img.stat().st_mtime
+
+
+def gen_motion(spec):
+    """Make scenes move. 1) stock footage the Art Director chose (any scene) → full-screen; 2) forced video scenes with
+    no footage → AI clip; 3) top up with AI animation until ~half the scenes move (hook first, then scenes with a
+    motion prompt, then AI-image scenes — real photos are only animated when the brief asked for it, so real things
+    don't get warped). Every AI clip is judged; a distorted / off-topic one is dropped and the still is used."""
+    import agents
+    slug = spec["slug"]
+    gen = gen_dir(slug)
+    ch = choices(slug)
+    scenes = review_scenes(spec)
+    moving = set()
+    progress(slug, "video", 0, len(scenes), "placing stock footage")
+    for k, i in enumerate(scenes):
+        out = gen / ("%02d.broll.mp4" % i)
+        vid = ch.get("%02d" % i, {}).get("video")
+        c = next((c for c in cands(slug, i) if c["id"] == vid), None) if vid else None
+        if c:
+            shutil.copy(gen / "cand" / c["file"], out)
+            log(f"  🎞 {slug}/{'%02d' % i}: stock footage {vid}")
+            moving.add(i)
+        elif out.exists() and not is_video_scene(spec["scenes"][i]):
+            out.unlink()  # footage chosen earlier but since replaced by a still
+        elif _fresh(out, gen / ("%02d.png" % i)):
+            moving.add(i)
+        if _fresh(gen / ("%02d.clip.mp4" % i), gen / ("%02d.png" % i)):
+            moving.add(i)
+        progress(slug, step=k + 1)
+    if not ltx_ready():
+        log(f"  {slug}: video model not ready — {len(moving)}/{len(scenes)} scenes move (stock footage only)")
+        return
+    target = max(1, -(-len(scenes) * MOTION_SHARE // 1))
+    kind = lambda i: (ch.get("%02d" % i, {}).get("chosen") or "").split("-")[0]
+    forced = [i for i in scenes if is_video_scene(spec["scenes"][i]) and i not in moving]
+    extra = [i for i in scenes if i not in moving and i not in forced and
+             (spec["scenes"][i].get("motion") or kind(i) == "ai")]
+    extra.sort(key=lambda i: (i != scenes[0], not spec["scenes"][i].get("motion")))
+    plan = forced + extra[:max(0, int(target) - len(moving) - len(forced))]
+    plan = plan[:LTX_BUDGET]
+    progress(slug, "clips", 0, len(plan), f"{len(moving)}/{len(scenes)} scenes move — animating {len(plan)} more")
+    for k, i in enumerate(plan):
+        sc = spec["scenes"][i]
+        img = gen / ("%02d.png" % i)
+        out = gen / ("%02d.broll.mp4" % i if is_video_scene(sc) else "%02d.clip.mp4" % i)
+        if not img.exists():
+            continue
+        prompt = sc.get("motion")
+        if not prompt and agents.available():
+            note(slug, f"🎥 scene {i + 1}: writing a motion prompt from the image")
+            prompt = agents.motion_prompt(img, sc)
+        prompt = prompt or "subtle natural motion of what is visible, gentle slow camera push-in"
+        progress(slug, step=k, detail=f"🎬 scene {i + 1}: AI animation (~2-3 min) — “{prompt[:70]}”")
+        t = time.time()
+        try:
+            _ltx(img, prompt, out)
+        except RuntimeError as e:
+            log(f"  AI clip FAILED {slug}/{'%02d' % i} (still used): {str(e)[-200:]}")
+            out.unlink(missing_ok=True)
+            continue
+        verdict = agents.judge(out, sc, spec["title"], kind="video") if agents.available() else {"score": None}
+        if verdict.get("score") is not None and verdict["score"] < agents.GOOD_ENOUGH:
+            log(f"  AI clip {slug}/{'%02d' % i} rejected ({verdict['score']}/10: {verdict.get('reason', '')}) — still used")
+            out.unlink(missing_ok=True)
+            continue
+        moving.add(i)
+        log(f"  🎬 AI clip {slug}/{'%02d' % i} {time.time() - t:.0f}s ({verdict.get('score')}/10)")
+    progress(slug, step=len(plan), detail=f"{len(moving)}/{len(scenes)} scenes move")
+    log(f"  🎥 {slug}: {len(moving)}/{len(scenes)} scenes move")
+
+
+def ltx_ready():
+    gemma = pathlib.Path.home() / ".cache" / "huggingface" / "hub" / "models--mlx-community--gemma-3-12b-it-4bit"
+    return (LTX.exists() and (LTX_MODEL / "transformer-distilled-1.1.safetensors").exists()
+            and any(gemma.glob("snapshots/*/config.json")) and not any(gemma.glob("blobs/*.incomplete")))
+
+
+def mv_cmd():
+    return [PY, str(ROOT / "scripts" / "make_video.py")]
+
+
+def stage(spec_path):
+    """Phase 1: voiceover + scene image candidates → user's image review."""
+    spec = json.loads(spec_path.read_text())
+    slug = spec["slug"]
+    if not any(is_video_scene(s) for s in spec["scenes"]):  # older specs: promote one scene to full-screen video
+        i = next((k for k, s in enumerate(spec["scenes"]) if s.get("motion") and s.get("img") and not s.get("layout")),
+                 0 if spec["scenes"][0].get("img") and not spec["scenes"][0].get("layout") else None)
+        if i is not None:
+            spec["scenes"][i]["layout"] = "video"
+            if spec["scenes"][i].get("stock") and not spec["scenes"][i].get("broll"):
+                spec["scenes"][i]["broll"] = spec["scenes"][i]["stock"]
+            spec_path.write_text(json.dumps(spec, indent=1, ensure_ascii=False))
+            log(f"  🎞 {slug}: scene {i} upgraded to a full-screen video scene")
+    sp = ROOT / "specs" / f"{slug}.json"
+    sp.write_text(json.dumps(spec, indent=1, ensure_ascii=False))
+    log(f"▶ preparing {slug} [{spec['genre']}]")
+    progress(slug, "images", 0, len(review_scenes(spec)), "recording the voiceover + finding visuals")
+    voice_err = {}
+
+    def voice():
+        r = subprocess.run(mv_cmd() + ["prep", str(sp)], cwd=ROOT, capture_output=True, text=True)
+        if r.returncode != 0:
+            voice_err["e"] = (r.stdout + r.stderr)[-1500:]
+    th = threading.Thread(target=voice)
+    th.start()
+    lock = gen_dir(slug) / ".scouting"
+    for _ in range(120):  # the prefetch lane is still downloading this video's visuals
+        if not lock.exists():
+            break
+        time.sleep(5)
+    flagged = stage_images(spec)
+    th.join()
+    if voice_err:
+        raise RuntimeError("voice/prep failed:\n" + voice_err["e"])
+    if flagged:
+        progress(slug, "review", detail=f"{len(flagged)} scene(s) need your look on the dashboard")
+        log(f"🖼 {slug}: {len(flagged)} scene(s) need your review")
+        return "review"
+    progress(slug, "images", 1, 1, "all visuals approved — waiting for the render lane")
+    log(f"🤖 {slug}: all visuals approved by the Art Director")
+    return "finishing"
+
+
+def credits(spec):
+    out = []
+    ch = choices(spec["slug"])
+    for i in review_scenes(spec):
+        sel = ch.get("%02d" % i, {}).get("chosen")
+        lst = cands(spec["slug"], i)
+        c = next((c for c in lst if c["id"] == sel), lst[0] if lst else None)
+        if c and c["kind"] == "stock":
+            out.append(f"Scene {i}: “{c['title']}” by {c['creator']} — {c['license']} — {c['page']}")
+    return out
+
+
+def finish(spec_path):
+    """Phase 2 (after the user approved the images): motion clips → build → render → deliver."""
+    spec = json.loads(spec_path.read_text())
+    slug = spec["slug"]
+    sp = ROOT / "specs" / f"{slug}.json"
+    for i in review_scenes(spec):
+        ensure_chosen(slug, i)
+    spec["image_credits"] = credits(spec)
+    spec.setdefault("episode", 1 + sum(1 for h in history() if h.get("genre")))
+    sp.write_text(json.dumps(spec, indent=1, ensure_ascii=False))
+    log(f"▶ finishing {slug}")
+    if not (ROOT / "projects" / slug / "audio_meta.json").exists():
+        run_heavy(mv_cmd() + ["prep", str(sp)], timeout=900)
+    gen_motion(spec)
+    progress(slug, "build", 0, 1, "assembling the composition")
+    run_heavy(mv_cmd() + ["build", str(sp)], timeout=900)
+    progress(slug, "render", 0, 1, "rendering frames + mixing sound")
+    run_heavy(mv_cmd() + ["render", str(sp)], timeout=1800)
+    day = OUT / f"{datetime.date.today():%Y-%m-%d}"
+    day.mkdir(parents=True, exist_ok=True)
+    for ext in (".mp4", ".txt", ".cover.jpg"):
+        src = ROOT / "output" / f"{slug}{ext}"
+        if src.exists():
+            shutil.move(str(src), day / f"{slug}{ext}")
+    contact = day / f"{slug}.sheet.jpg"
+    d = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(day / f"{slug}.mp4")],
+                             capture_output=True, text=True).stdout.strip() or 20)
+    sel = "+".join(f"eq(n\\,{int(d * 30 * k)})" for k in (0.05, 0.2, 0.35, 0.5, 0.65, 0.8, 0.97))
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(day / f"{slug}.mp4"), "-vf", f"select='{sel}',scale=200:-1,tile=7x1",
+                    "-frames:v", "1", str(contact)])
+    with HIST.open("a") as fh:
+        fh.write(json.dumps({"slug": slug, "title": spec["title"], "genre": spec["genre"], "date": f"{datetime.date.today()}",
+                             "file": str(day / f"{slug}.mp4"), "seconds": round(d, 1)}) + "\n")
+    progress_done(slug)
+    log(f"✓ done {slug} → {day / (slug + '.mp4')} ({d:.1f}s) · trimmed {trim_done(slug) / 1e6:.0f} MB of working files")
+
+
+# ─────────── janitor: delete a reel's mp4 → all its working data goes too ───────────
+def purge(slug):
+    if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", slug):
+        return []
+    gone = []
+    progress_done(slug)
+    targets = [ROOT / "projects" / slug, gen_dir(slug), ROOT / "specs" / f"{slug}.json"]
+    targets += [Q / d / f"{slug}{ext}" for d in ("done", "failed") for ext in (".json", ".errors.txt")]
+    targets += (list(OUT.glob(f"*/{slug}.txt")) + list(OUT.glob(f"*/{slug}.sheet.jpg")) + list(OUT.glob(f"*/{slug}.cover.jpg"))
+                + [ROOT / "output" / f"{slug}.txt", ROOT / "output" / f"{slug}.cover.jpg"])
+    for t in targets:
+        if t.is_dir():
+            shutil.rmtree(t, ignore_errors=True)
+            gone.append(t.name + "/")
+        elif t.exists():
+            t.unlink()
+            gone.append(t.name)
+    return gone
+
+
+def trim_done(slug):
+    """After a reel is delivered keep only what a re-edit needs: drop rejected candidates, render copies, snapshots."""
+    g = gen_dir(slug)
+    keep = {c.get("chosen") for c in choices(slug).values()} | {c.get("video") for c in choices(slug).values()}
+    freed = 0
+    for f in (g / "cand").glob("*"):
+        if f.suffix == ".json":
+            continue
+        cid = re.sub(r"^\d\d-", "", f.stem)
+        if cid not in keep:
+            freed += f.stat().st_size
+            f.unlink()
+    for d in (ROOT / "projects" / slug / "renders", ROOT / "projects" / slug / "snapshots"):
+        if d.exists():
+            freed += sum(x.stat().st_size for x in d.rglob("*") if x.is_file())
+            shutil.rmtree(d, ignore_errors=True)
+    for f in (g / ".prefetched", g / ".scouting"):
+        f.unlink(missing_ok=True)
+    return freed
+
+
+def janitor():
+    """For every finished reel whose .mp4 the user deleted, remove its project, images, clips and metadata.
+    The history line stays (marked deleted) so the brain never repeats that topic."""
+    if not HIST.exists():
+        return 0
+    rows = [json.loads(l) for l in HIST.read_text().splitlines() if l.strip()]
+    n = 0
+    for h in rows:
+        if h.get("deleted") or not h.get("file"):
+            continue
+        f = pathlib.Path(h["file"])
+        f = f if f.is_absolute() else ROOT / f
+        if f.exists():
+            continue
+        gone = purge(h["slug"])
+        h["deleted"] = f"{datetime.date.today()}"
+        n += 1
+        log(f"🧹 {h['slug']}: reel deleted → removed {len(gone)} item(s) of working data")
+    if n:
+        tmp = HIST.with_suffix(".tmp")
+        tmp.write_text("".join(json.dumps(h) + "\n" for h in rows))
+        tmp.replace(HIST)
+    return n
+
+
+# user actions from the image review
+def choose_image(slug, i, cid):
+    lst = cands(slug, i)
+    c = next((c for c in lst if c["id"] == cid), None)
+    if not c:
+        return False
+    ch = choices(slug)
+    prev = ch.get("%02d" % i, {})
+    ch["%02d" % i] = {"chosen": cid, "approved": True, "by": "user", "video": prev.get("video")}
+    _save_choices(slug, ch)
+    shutil.copy(gen_dir(slug) / "cand" / c["file"], gen_dir(slug) / ("%02d.png" % i))
+    return True
+
+
+def approve_image(slug, i, ok=True):
+    ch = choices(slug)
+    cur = ch.get("%02d" % i, {})
+    if not cur.get("chosen"):
+        lst = cands(slug, i)
+        cur["chosen"] = lst[0]["id"] if lst else None
+    cur["approved"] = ok
+    cur["by"] = "user"
+    ch["%02d" % i] = cur
+    _save_choices(slug, ch)
+
+
+def _save_choices(slug, ch):
+    f = gen_dir(slug) / "choices.json"
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps(ch, indent=1))
+    tmp.replace(f)
+
+
+def request_image_job(slug, i, kind, text):
+    if kind not in ("ai", "stock") or not text.strip():
+        return False
+    if kind in (pending_jobs(slug).get(int(i)) or []):
+        return False  # same request already queued for this scene
+    (Q / "jobs" / f"{int(time.time() * 1000)}-{slug}-{i}.json").write_text(
+        json.dumps({"slug": slug, "idx": int(i), "type": kind, "prompt" if kind == "ai" else "query": text.strip()}))
+    log(f"  🖼 {slug}/{'%02d' % int(i)}: {'new AI image' if kind == 'ai' else 'stock search'} requested")
+    return True
+
+
+def pending_jobs(slug):
+    out = {}
+    for p in (Q / "jobs").glob(f"*-{slug}-*.json"):
+        try:
+            j = json.loads(p.read_text())
+            out.setdefault(j["idx"], []).append(j["type"])
+        except Exception:
+            pass
+    return out
+
+
+def images_done(slug, all_ok=False):
+    src = Q / "review" / f"{slug}.json"
+    if not src.exists():
+        return False, "not in image review"
+    spec = json.loads(src.read_text())
+    if all_ok:
+        for i in review_scenes(spec):
+            if not choices(slug).get("%02d" % i, {}).get("approved"):
+                approve_image(slug, i)
+    missing = [i for i in review_scenes(spec) if not choices(slug).get("%02d" % i, {}).get("approved")]
+    if missing:
+        return False, f"scenes still to approve: {missing}"
+    if pending_jobs(slug):
+        return False, "wait for the requested images to finish"
+    dst = Q / "finishing" / src.name
+    shutil.move(str(src), dst)
+    os.utime(dst)
+    feedback(slug, "images-approved")
+    log(f"✅ images approved for {slug} — making the video")
+    return True, "ok"
+
+
+def cancel_video(slug, reason=""):
+    for d in ("review", "finishing", "ready"):
+        src = Q / d / f"{slug}.json"
+        if src.exists():
+            shutil.move(str(src), Q / "declined" / src.name)
+            (Q / "declined" / f"{slug}.reason.txt").write_text(f"cancelled at {d}: {reason}\n")
+            feedback(slug, "cancelled", reason)
+            log(f"🚫 cancelled {slug} ({d})")
+            progress_done(slug)
+            return True
+    return False
+
+
+def prefetch_loop():
+    """Parallel lane (network only): fetch real photos + stock footage for the next 2 approved videos while the
+    heavy lane (FLUX / vision model / LTX / render) works on the current one."""
+    import stock
+    while True:
+        try:
+            if PAUSED.exists():
+                time.sleep(10)
+                continue
+            for p in sorted((Q / "ready").glob("*.json"), key=lambda p: p.stat().st_mtime)[:2]:
+                spec = json.loads(p.read_text())
+                g = gen_dir(spec["slug"])
+                if (g / ".prefetched").exists():
+                    continue
+                g.mkdir(parents=True, exist_ok=True)
+                (g / ".scouting").write_text(str(os.getpid()))
+                try:
+                    todo = review_scenes(spec)
+                    for k, i in enumerate(todo):
+                        progress(spec["slug"], "scout", k, len(todo), f"🛰 scene {i + 1}: fetching real photos + footage")
+                        sc = spec["scenes"][i]
+                        q = sc.get("stock") or sc.get("broll")
+                        if q and scene_visual(sc) == "real" and not any(c["kind"] == "stock" for c in cands(spec["slug"], i)):
+                            add_stock_candidates(spec["slug"], i, q)
+                        if (is_video_scene(sc) or scene_visual(sc) == "real") and (sc.get("broll") or q) \
+                                and not any(c["kind"] == "video" for c in cands(spec["slug"], i)):
+                            found = stock.search_videos(sc.get("broll") or q, g / "cand", "%02d" % i,
+                                                        n=3 if is_video_scene(sc) else 2)
+                            save_cands(spec["slug"], i, cands(spec["slug"], i) + found)
+                    (g / ".prefetched").write_text(time.strftime("%F %T"))
+                    progress(spec["slug"], step=len(todo), detail="real visuals ready — waiting for the heavy lane")
+                    log(f"  🛰 prefetched real visuals for {spec['slug']}")
+                finally:
+                    (g / ".scouting").unlink(missing_ok=True)
+        except Exception as e:
+            log(f"prefetch error: {str(e)[:200]}")
+        time.sleep(20)
+
+
+def worker():
+    PIDF.write_text(str(os.getpid()))
+    log("worker started")
+    threading.Thread(target=prefetch_loop, daemon=True).start()
+
+    def bye(*_):
+        if current["proc"]:
+            try:
+                os.killpg(current["proc"].pid, signal.SIGTERM)
+            except Exception:
+                pass
+        log("worker stopped")
+        PIDF.unlink(missing_ok=True)
+        sys.exit(0)
+    signal.signal(signal.SIGTERM, bye)
+    for p in (Q / "producing").glob("*.json"):  # recover anything interrupted
+        phase = (Q / "producing" / f"{p.stem}.phase")
+        back = "finishing" if phase.exists() and phase.read_text().strip() == "finish" else "ready"
+        phase.unlink(missing_ok=True)
+        shutil.move(str(p), Q / back / p.name)
+    oldest = lambda d: sorted((Q / d).glob("*.json"), key=lambda p: p.stat().st_mtime)
+    last_janitor, last_insights = 0, 0
+    while True:
+        if time.time() - last_insights > 6 * 3600 and (ST / "instagram.json").exists():
+            last_insights = time.time()
+            try:
+                import insights
+                insights.sync()
+            except Exception as e:
+                log(f"insights sync error: {str(e)[:200]}")
+        if time.time() - last_janitor > 60:
+            try:
+                janitor()
+            except Exception as e:
+                log(f"janitor error: {e}")
+            last_janitor = time.time()
+        if PAUSED.exists():
+            time.sleep(5)
+            continue
+        try:
+            if run_jobs():  # 1) your image-review requests first
+                continue
+        except InterruptedError:
+            log("⏸ paused during an image job — it will rerun")
+            continue
+        fin, rdy = oldest("finishing"), oldest("ready")
+        if not fin and not rdy:
+            time.sleep(10)
+            continue
+        phase, src = ("finish", fin[0]) if fin else ("stage", rdy[0])  # 2) finish reviewed videos, 3) prepare new ones
+        cur = Q / "producing" / src.name
+        shutil.move(str(src), cur)
+        (Q / "producing" / f"{cur.stem}.phase").write_text(phase)
+        try:
+            if phase == "stage":
+                nxt = stage(cur)
+                shutil.move(str(cur), Q / nxt / cur.name)
+                os.utime(Q / nxt / cur.name)
+            else:
+                finish(cur)
+                shutil.move(str(cur), Q / "done" / cur.name)
+        except InterruptedError:
+            shutil.move(str(cur), Q / ("finishing" if phase == "finish" else "ready") / cur.name)
+            log(f"⏸ paused during {cur.stem} — will continue from where it left off")
+        except Exception as e:
+            shutil.move(str(cur), Q / "failed" / cur.name)
+            (Q / "failed" / f"{cur.stem}.errors.txt").write_text(str(e)[-4000:])
+            progress_done(cur.stem)
+            log(f"✗ failed {cur.stem}: {str(e).splitlines()[0][:200]}")
+        finally:
+            (Q / "producing" / f"{cur.stem}.phase").unlink(missing_ok=True)
+
+
+# ─────────────────────────── controls ───────────────────────────
+def start_worker():
+    if worker_pid():
+        return worker_pid()
+    logf = open(ST / "worker.out", "a")
+    p = subprocess.Popen([PY, str(pathlib.Path(__file__)), "worker"], cwd=ROOT, stdout=logf, stderr=logf,
+                         stdin=subprocess.DEVNULL, start_new_session=True)
+    time.sleep(1.5)
+    return p.pid
+
+
+def status(as_json=False):
+    q = {d: sorted(p.stem for p in (Q / d).glob("*.json"))
+         for d in ["proposed", "revise", "declined", "ready", "producing", "review", "finishing", "failed", "rejected", "done"]}
+    h = history()
+    events = LOG.read_text().splitlines()[-8:] if LOG.exists() else []
+    ltx = ltx_ready()
+    s = {"paused": PAUSED.exists(), "worker_pid": worker_pid(), "queue": q, "videos_made": len(h),
+         "recent": h[-5:], "ltx_ready": ltx, "events": events, "pending_ideas": len(q["proposed"]) + len(q["revise"]),
+         "max_pending": MAX_PENDING, "dashboard": f"http://127.0.0.1:{DASH_PORT}" if dash_pid() else None}
+    if as_json:
+        print(json.dumps(s, indent=1))
+        return
+    print(f"State:  {'⏸ PAUSED' if s['paused'] else '▶ RUNNING'}   worker: {'pid ' + str(s['worker_pid']) if s['worker_pid'] else 'not running'}   video model: {'ready' if ltx else 'not installed yet'}")
+    print(f"Ideas:  awaiting approval {len(q['proposed'])} · being revised {len(q['revise'])} · declined {len(q['declined'])}")
+    print(f"Queue:  approved {len(q['ready'])} · producing {q['producing'] or '-'} · 🖼 image review {len(q['review'])} · finishing {len(q['finishing'])} · failed {len(q['failed'])} · done {len(q['done'])}")
+    print(f"Dashboard: {s['dashboard'] or 'not running (.venv/bin/python scripts/factory.py dashboard)'}")
+    print(f"Videos made: {len(h)}")
+    for e in events:
+        print("  " + e)
+
+
+def stop():
+    PAUSED.write_text(datetime.datetime.now().isoformat())
+    log("⏸ STOP requested")
+    print("⏸ Factory paused. Current heavy step is being stopped and its video will resume later.")
+
+
+def dash_pid():
+    try:
+        pid = int(DASH_PIDF.read_text())
+        os.kill(pid, 0)
+        return pid
+    except Exception:
+        return None
+
+
+def start_dashboard():
+    if dash_pid():
+        return dash_pid()
+    logf = open(ST / "dashboard.out", "a")
+    p = subprocess.Popen([PY, str(ROOT / "scripts" / "dashboard.py")], cwd=ROOT, stdout=logf, stderr=logf,
+                         stdin=subprocess.DEVNULL, start_new_session=True)
+    time.sleep(1.5)
+    return p.pid
+
+
+def resume():
+    PAUSED.unlink(missing_ok=True)
+    start_dashboard()
+    pid = start_worker()
+    log("▶ RESUME requested")
+    print(f"▶ Factory running (worker pid {pid}).")
+
+
+def next_genres(n):
+    """Genres in the order the brand needs them: the pillar furthest below its target share (brand.json) first,
+    then the least-recently-used genre inside it."""
+    brand = json.loads((F / "brain" / "brand.json").read_text()) if (F / "brain" / "brand.json").exists() else {}
+    targets = brand.get("pillars", {})
+    recent = (history() + [json.loads(p.read_text()) for d in ["ready", "proposed", "revise", "review", "finishing"]
+                           for p in (Q / d).glob("*.json")])[-20:]
+    gid = {g["id"]: g for g in GENRES}
+    counts = {}
+    for h in recent:
+        pl = gid.get(h.get("genre"), {}).get("pillar", "wildcard")
+        counts[pl] = counts.get(pl, 0) + 1
+    total = max(1, len(recent))
+    deficit = {pl: targets.get(pl, 0.1) - counts.get(pl, 0) / total for pl in set(g.get("pillar", "wildcard") for g in GENRES)}
+    used = {h.get("genre"): k for k, h in enumerate(recent)}
+    order = sorted(GENRES, key=lambda g: (-deficit.get(g.get("pillar", "wildcard"), 0), used.get(g["id"], -1)))
+    print(json.dumps([dict(g, pillar_deficit=round(deficit.get(g.get("pillar", "wildcard"), 0), 2)) for g in order[:n]], indent=1))
+
+
+if __name__ == "__main__":
+    a = sys.argv[1:] or ["status"]
+    c = a[0]
+    if c == "status":
+        status("--json" in a)
+    elif c == "stop":
+        stop()
+    elif c == "resume":
+        resume()
+    elif c == "validate":
+        sys.exit(cmd_validate(a[1]))
+    elif c == "next-genres":
+        next_genres(int(a[1]) if len(a) > 1 else 2)
+    elif c == "history":
+        for h in history()[-int(a[1] if len(a) > 1 else 40):]:
+            print(f"{h['date']}  [{h['genre']}]  {h['title']}")
+    elif c == "music":
+        for p in sorted(MUSIC.glob("*.mp3")):
+            print(p.stem)
+    elif c == "proposals":
+        ps = proposals()
+        print(f"{len(ps)} idea(s) awaiting approval" + (":" if ps else "."))
+        for sp in ps:
+            print(f"- {sp['slug']}: {sp['title']}  [{sp['genre']} · {sp['format']} · ~{est_seconds(sp):.0f}s]  — {sp['pitch']}")
+        for p in sorted((Q / "revise").glob("*.json")):
+            print(f"- (being revised) {p.stem}: {(Q / 'revise' / (p.stem + '.note.txt')).read_text().strip()}")
+    elif c == "show":
+        p = next((Q / d / f"{a[1]}.json" for d in ["proposed", "revise", "ready", "producing", "done", "declined"]
+                  if (Q / d / f"{a[1]}.json").exists()), None)
+        show(json.loads(p.read_text())) if p else print("not found")
+    elif c == "approve":
+        ok = approve(a[1:])
+        print(f"✅ approved {len(ok)}: {', '.join(ok)}" if ok else "nothing approved")
+        if ok and PAUSED.exists():
+            print("ℹ️  Factory is paused — say resume to start production.")
+    elif c == "decline":
+        print("🚫 declined" if decline(a[1], " ".join(a[2:])) else "✗ not awaiting approval")
+    elif c == "revise":
+        print("✏️  sent back to the brain" if request_revision(a[1], " ".join(a[2:])) else "✗ not awaiting approval (or empty note)")
+    elif c == "feedback":
+        rows = [json.loads(l) for l in FEEDBACK.read_text().splitlines()] if FEEDBACK.exists() else []
+        for r in rows[-int(a[1] if len(a) > 1 else 30):]:
+            print(f"{r['time']}  {r['action']:<9} [{r['genre']}/{r['format']}] {r['title']}" + (f"  — {r['note']}" if r['note'] else ""))
+    elif c == "review":
+        for p in sorted((Q / "review").glob("*.json")):
+            sp = json.loads(p.read_text())
+            ch = choices(sp["slug"])
+            ok = sum(1 for i in review_scenes(sp) if ch.get("%02d" % i, {}).get("approved"))
+            print(f"- {sp['slug']}: {sp['title']} — {ok}/{len(review_scenes(sp))} images approved")
+    elif c == "images-ok":
+        ok, msg = images_done(a[1], all_ok=True)
+        print("✅ images approved — the video will be made" if ok else f"✗ {msg}")
+    elif c == "cancel":
+        print("🚫 cancelled" if cancel_video(a[1], " ".join(a[2:])) else "✗ not found")
+    elif c == "insights":
+        import insights
+        insights.report()
+    elif c == "cleanup":
+        print(f"🧹 cleaned {janitor()} deleted reel(s)")
+    elif c == "set":
+        set_setting(a[1], a[2])
+        print(settings())
+    elif c == "dashboard":
+        pid = start_dashboard()
+        print(f"Dashboard running (pid {pid}): http://127.0.0.1:{DASH_PORT}")
+    elif c == "worker":
+        worker()
+    else:
+        print(__doc__)

@@ -1,0 +1,25 @@
+# ── secrets (never commit) ──
+factory/state/
+*.key
+.env
+
+# ── installed tools & models (setup.sh recreates them) ──
+.venv/
+node_modules/
+.tools/
+.models/
+
+# ── generated content & working data ──
+output/
+projects/
+specs/
+assets/gen/
+factory/queue/
+snapshots/
+
+# ── misc ──
+__pycache__/
+*.pyc
+.DS_Store
+*.tmp
+.playwright-mcp/

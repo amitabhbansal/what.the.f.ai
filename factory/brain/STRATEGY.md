@@ -1,0 +1,41 @@
+# @what.the.f.ai — Content Strategy (owned by the agents; the Strategist updates it weekly)
+
+## Positioning
+**"WTF facts, dug up by AI."** Weird, surprising, TRUE facts — researched and fact-checked by AI agents, narrated
+over real footage. Tone: curious, a little cheeky ("what the f…"), never clickbait that the video doesn't pay off.
+Profile (suggested): name **"WTF AI | Weird Facts"** · bio: "Weird facts that sound fake (they're not) 🤯
+Dug up by AI · new one daily 👇" · highlights: Start here · Animals · Space · History.
+
+## Pillars (brand.json → genre rotation)
+- **50 % Weird animals / wild nature** — richest real footage, most shareable ("send this to someone").
+- **25 % Space & the universe** — NASA public-domain imagery, huge curiosity.
+- **25 % History mysteries & myths debunked** — great for series and "part 2".
+- Wildcards (body, psychology, food science…) only when a topic is exceptionally strong.
+
+## Every reel
+- Hook tag "WTF FACT" series tag + @what.the.f.ai on every scene + one brand colour (#FFD400).
+- Logo: robot-head mark beside the @handle on every scene; full logo badge on every cover (inside the 3:4 grid crop).
+  NO logo outro / end card — it signals "over", kills completion and the loop back to the hook. Covers are clean
+  (headline + picture, no karaoke caption).
+- 30–40 s, hook < 2.5 s, first surprise by ~5 s, new visual every 2–4 s, ≥1 full-screen video scene, loop ending.
+- Real topics → real photos/footage first (licensed → public domain → web, credited), AI only as last resort.
+  Instagram now demotes non-original/watermarked/aggregated content: we always transform (narration, captions,
+  edit, motion) and never use watermarked or stock-agency images.
+- Caption: hook in the first ~55 characters, 1–2 lines, then 3–5 specific hashtags. A pinned comment that sparks
+  replies (guess / opinion / "part 2 tomorrow?") — no "comment YES for…" engagement bait.
+
+## Series (use them — they drive follows)
+- "Animals that shouldn't exist" · "Space is terrifying" · "History's weirdest" · "Myth vs fact".
+- When a reel beats the account median on shares/reach AND saves/reach → make a Part 2 within 48 h.
+
+## Cadence & posting (manual, by the owner's human)
+- 1–2 reels/day at consistent times; test morning (8–9 am) vs evening (7–9 pm) local, keep the winner.
+- Use **Trial Reels** (non-followers only) for new hook styles once the feature is available on the account.
+- Upload the `.cover.jpg` as the cover. Paste the caption + hashtags from the `.txt`; post the pinned comment.
+
+## Targets (decide what to double down on)
+- % watched: ≥ 50 % for 30–40 s reels (≥ 70 % = excellent) · skip rate falling · shares/reach ≥ 0.5 % ·
+  saves/reach ≥ 0.3 %. High views but low completion/shares = fluke, don't copy.
+
+## Learnings log (Strategist appends weekly)
+- (none yet — first posts going out)

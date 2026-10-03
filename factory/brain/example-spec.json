@@ -1,0 +1,81 @@
+{
+ "slug": "oldest-shark-alive-guess",
+ "title": "Guess This Shark's Age",
+ "genre": "quiz-game",
+ "format": "quiz",
+ "pitch": "A guessing game about the Greenland shark, the longest-lived vertebrate on Earth, whose age was cracked using radiocarbon dating of its eyes. Satisfying reveal, built-in comment hook.",
+ "theme": "dark",
+ "accent": "#36D6FF",
+ "voice": "bm_george",
+ "speed": 0.95,
+ "kicker": "GUESS THIS",
+ "music": "slow suspenseful ticking build",
+ "music_file": "realai-ticking",
+ "caption": "Guess before the reveal. Most people guess way too low.",
+ "hashtags": [
+  "sharkfacts",
+  "oceanfacts",
+  "didyouknow",
+  "guessinggame"
+ ],
+ "sources": [
+  "https://pubmed.ncbi.nlm.nih.gov/27516602/",
+  "https://oceanservice.noaa.gov/facts/greenland-shark.html",
+  "https://www.britannica.com/animal/Greenland-shark"
+ ],
+ "scenes": [
+  {
+   "text": "Guess This Shark's Age",
+   "hi": "Age",
+   "vo": "Somewhere in the Arctic swims a shark older than your country.",
+   "img": "Photorealistic Greenland shark swimming slowly in dark arctic water, cold blue lighting, no text",
+   "stock": "greenland shark swimming",
+   "motion": "the shark glides forward slowly through dark water, subtle light shimmer, camera static",
+   "layout": "video",
+   "broll": "greenland shark swimming"
+  },
+  {
+   "text": "Grows Barely At All",
+   "hi": "Barely",
+   "vo": "It grows less than a centimeter a year, its whole life.",
+   "img": "Photorealistic close-up of greenland shark skin texture underwater, cold blue light, no text",
+   "stock": "greenland shark close up"
+  },
+  {
+   "text": "The Secret Is In Its Eyes",
+   "hi": "Eyes",
+   "vo": "Scientists discovered its age hidden inside its eye lens.",
+   "img": "Photorealistic macro close-up of a shark's eye underwater, cold blue tones, no text",
+   "stock": "shark eye close up"
+  },
+  {
+   "text": "Born In 1627",
+   "hi": "1627",
+   "vo": "One shark they studied was born around the year sixteen twenty seven.",
+   "img": "Photorealistic old wooden sailing galleon on the ocean at dusk, moody lighting, no text",
+   "stock": "17th century sailing ship painting"
+  },
+  {
+   "text": "Up To 400 Years Old",
+   "hi": "400",
+   "vo": "That makes it up to four hundred years old, the oldest known vertebrate alive.",
+   "img": "Photorealistic Greenland shark swimming alone in deep dark blue water, no text",
+   "stock": "greenland shark deep water",
+   "motion": "the shark drifts slowly past camera, faint particles in water, camera static"
+  },
+  {
+   "text": "Slow Wins The Race",
+   "hi": "Slow",
+   "vo": "Its secret is doing almost everything in slow motion.",
+   "img": "Photorealistic Greenland shark gliding slowly through arctic water, cold lighting, no text",
+   "stock": "greenland shark arctic"
+  }
+ ],
+ "cta": {
+  "text": "How Old Did You Guess?",
+  "vo": "How old did you guess? Tell me below.",
+  "img": 0
+ },
+ "image_credits": [],
+ "episode": 28
+}

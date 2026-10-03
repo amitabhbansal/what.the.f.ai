@@ -1,0 +1,17 @@
+{
+  "name": "what-the-f-ai",
+  "version": "1.0.0",
+  "description": "Local AI content factory for Instagram Reels (@what.the.f.ai)",
+  "scripts": {
+    "setup": "./setup.sh",
+    "start": ".venv/bin/python scripts/factory.py resume"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "hyperframes": "^0.8.97"
+  },
+  "private": true
+}

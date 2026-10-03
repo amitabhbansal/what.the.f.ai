@@ -1,0 +1,142 @@
+[
+ {
+  "id": "food-science",
+  "name": "Food & kitchen science",
+  "examples": "why X tastes/does Y, cooking chemistry",
+  "theme": "warm",
+  "pillar": "wildcard"
+ },
+ {
+  "id": "animal-behavior",
+  "name": "Animal behaviour & pets",
+  "examples": "why cats/dogs/birds do X",
+  "theme": "pastel",
+  "pillar": "weird-animals"
+ },
+ {
+  "id": "wild-animals",
+  "name": "Wild & weird animals",
+  "examples": "record-breaking or bizarre real species",
+  "theme": "editorial",
+  "pillar": "weird-animals"
+ },
+ {
+  "id": "human-body",
+  "name": "Human body facts",
+  "examples": "why we yawn, goosebumps, hiccups (no medical advice)",
+  "theme": "editorial",
+  "pillar": "wildcard"
+ },
+ {
+  "id": "psychology",
+  "name": "Psychology & brain tricks",
+  "examples": "named biases/effects, illusions",
+  "theme": "dark",
+  "pillar": "wildcard"
+ },
+ {
+  "id": "space",
+  "name": "Space & astronomy",
+  "examples": "planets, stars, missions, scale of the universe",
+  "theme": "dark",
+  "pillar": "space"
+ },
+ {
+  "id": "history-mysteries",
+  "name": "History stories & oddities",
+  "examples": "surprising true events, origins of everyday things",
+  "theme": "editorial",
+  "pillar": "history-mysteries"
+ },
+ {
+  "id": "inventions",
+  "name": "Inventions & origins",
+  "examples": "accidental inventions, who invented X",
+  "theme": "warm",
+  "pillar": "history-mysteries"
+ },
+ {
+  "id": "tech-explained",
+  "name": "Tech explained simply",
+  "examples": "how wifi/GPS/QR codes/AI works, X explained with Y",
+  "theme": "dark",
+  "pillar": "wildcard"
+ },
+ {
+  "id": "money-basics",
+  "name": "Money concepts (educational, no advice)",
+  "examples": "compound interest, inflation, why prices end in .99",
+  "theme": "pastel",
+  "pillar": "wildcard"
+ },
+ {
+  "id": "geography",
+  "name": "Geography & places",
+  "examples": "weird borders, extreme places, country facts",
+  "theme": "editorial",
+  "pillar": "history-mysteries"
+ },
+ {
+  "id": "words-language",
+  "name": "Words & language",
+  "examples": "etymology, phrases with surprising origins",
+  "theme": "pastel",
+  "pillar": "history-mysteries"
+ },
+ {
+  "id": "nature-weather",
+  "name": "Nature, plants & weather",
+  "examples": "why the sky is blue, lightning, weird plants",
+  "theme": "warm",
+  "pillar": "wildcard"
+ },
+ {
+  "id": "ocean",
+  "name": "Ocean & deep sea",
+  "examples": "deep-sea creatures, tides, ocean records",
+  "theme": "dark",
+  "pillar": "weird-animals"
+ },
+ {
+  "id": "physics-everyday",
+  "name": "Everyday physics",
+  "examples": "mirrors, rainbows, why ice floats",
+  "theme": "dark",
+  "pillar": "space"
+ },
+ {
+  "id": "sports-science",
+  "name": "Sports science",
+  "examples": "why curveballs curve, dimples on golf balls",
+  "theme": "warm",
+  "pillar": "wildcard"
+ },
+ {
+  "id": "relatable-humor",
+  "name": "Relatable humour (X explained by Y)",
+  "examples": "boyfriends explained by cats, Mondays explained by dogs",
+  "theme": "pastel",
+  "pillar": "weird-animals"
+ },
+ {
+  "id": "quiz-game",
+  "name": "Quiz & guessing games",
+  "examples": "real or AI, which is heavier, guess the country",
+  "theme": "dark",
+  "pillar": "wildcard"
+ },
+ {
+  "id": "myth-vs-fact",
+  "name": "Myth vs fact",
+  "examples": "common myths debunked with sources",
+  "theme": "editorial",
+  "pillar": "history-mysteries"
+ },
+ {
+  "id": "art-music",
+  "name": "Art, music & culture facts",
+  "examples": "famous paintings' secrets, why songs get stuck",
+  "theme": "pastel",
+  "pillar": "wildcard"
+ }
+]
