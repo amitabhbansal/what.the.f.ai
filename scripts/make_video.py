@@ -651,7 +651,8 @@ def render(spec, proj):
         cover.with_suffix(".tmp.jpg").replace(cover)
     d = run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(dst)], proj).stdout.strip()
     if spec.get("caption") or spec.get("hashtags") or spec.get("sources"):
-        side = [spec.get("caption", spec["title"]), "", " ".join("#" + h.lstrip("#") for h in spec.get("hashtags", []))]
+        cap = spec.get("caption", spec["title"]) + (f"\n{spec['share_line']}" if spec.get("share_line") else "")
+        side = [cap, "", " ".join("#" + h.lstrip("#") for h in spec.get("hashtags", []))]
         if spec.get("sources"):
             side += ["", "Sources:"] + [f"- {u}" for u in spec["sources"]]
         if spec.get("pinned_comment"):

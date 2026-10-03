@@ -62,6 +62,17 @@ photos, or approve. Motion clips + render happen only after "✅ All images good
 - Deleting a reel's .mp4 from output/ (or 🗑 on the dashboard) removes all its working data within a minute
   (`factory.py cleanup` runs it now). The topic stays in history so it isn't repeated.
 
+## Monitoring ("health", "is anything broken?") — check this proactively when you work on the factory
+
+- `.venv/bin/python scripts/factory.py health [--json] [days]` — outcomes (done/dropped/failed), avg time per phase,
+  Art Director scores, real-photo and moving-scene share, source hit rates, judge timeouts, stuck jobs, disk, alerts.
+- `factory/state/runs.jsonl` — one report per reel (timings, providers, scores, outcome, reason/error).
+- `factory/state/errors.log` — full tracebacks; `events.log` — one line per event (rotated at 5 MB, 3 kept).
+- Failed jobs are retried once automatically; the quality gate drops reels whose visuals stay weak after every
+  fallback (reason in `factory/queue/declined/<slug>.reason.txt`, the Brain learns from it).
+- When an alert shows a real bug, fix the code, restart the worker (numeric pid from `factory/state/worker.pid`,
+  then `factory.py resume`), and commit/push to GitHub.
+
 ## When the user says "status"
 
 Run `.venv/bin/python scripts/factory.py status`, summarise: running/paused, ideas awaiting approval, production queue,

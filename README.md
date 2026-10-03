@@ -102,6 +102,8 @@ Lets the Strategist learn from real watch-time. The account must be a **Creator/
 | Approve new ideas | Dashboard → *Ideas* → ✅ Approve / ✏️ Change / 🚫 Decline |
 | Check images (only when asked) | Dashboard → *Review* — pick another image, regenerate, or approve |
 | Post a reel | Dashboard → *Library* → **Copy caption** → upload the `.mp4` + `.cover.jpg` from `output/factory/<date>/` to Instagram, paste the caption, then **Copy pinned** and pin it as the first comment |
+| Post the carousel twin | Library → **🎠 Carousel** → download the slides (`<reel>.carousel/01.jpg…`) → new Instagram post with all slides in order → **Copy carousel caption**. Post it 1–3 days after the reel (or on days without a reel) |
+| Is anything broken? | Dashboard → *Health* (alerts, timings, sources, errors) or `.venv/bin/python scripts/factory.py health` |
 | Pause / resume everything | Type **stop** or **resume** in Copilot Chat (or the Pause button on the dashboard) |
 | Status in chat | Type **status** in Copilot Chat |
 | Delete a reel | 🗑 in the Library (or delete the `.mp4`) — its working files are cleaned up automatically |
@@ -122,9 +124,11 @@ Copilot Brain (hourly)  ──►  ideas  ──►  YOU approve  ──►  que
   Art Director (local vision AI): scores every photo / clip / AI image 0–10, retries weak scenes
   FLUX: AI image only when no real photo fits
   Motion: ~half the scenes move — stock footage first, then LTX AI clips
-  Kokoro voice · captions · brand · sound design · Instagram-ready render + clean cover
+  Quality gate: if visuals stay weak after every fallback, the reel is DROPPED (the Brain learns why)
+  Kokoro voice · captions · brand · sound design · Instagram-ready render + clean cover + carousel twin
              ▼
-  output/factory/<date>/<reel>.mp4 + .cover.jpg + .txt (caption, hashtags, pinned comment, sources)
+  output/factory/<date>/<reel>.mp4 + .cover.jpg + .txt (caption, share line, hashtags, pinned comment, sources)
+                         + <reel>.carousel/ (1080×1350 slides) + .carousel.txt
              ▼
 Copilot Strategist (daily) reads Instagram analytics → steers the next ideas
 ```
@@ -138,6 +142,8 @@ Copilot Strategist (daily) reads Instagram analytics → steers the next ideas
 | `scripts/stock.py` | free photo + footage search |
 | `scripts/dashboard.py` | the dashboard |
 | `scripts/insights.py` | Instagram analytics |
+| `scripts/carousel.py` | turns a finished reel into an Instagram carousel |
+| `factory/state/runs.jsonl`, `errors.log`, `events.log` | monitoring: one report per reel, full tracebacks, event log (not in git) |
 | `factory/brain/` | the agents' playbooks, strategy, brand, genres, automation definitions |
 | `assets/` | brand logo, music beds, sound effects (all free-licensed, see SOURCES.md files) |
 | `vendor/agents-skills/` | pinned HyperFrames skills (Apache-2.0) installed by setup.sh |
@@ -152,6 +158,7 @@ Copilot Strategist (daily) reads Instagram analytics → steers the next ideas
 .venv/bin/python scripts/factory.py proposals     # list ideas waiting for you
 .venv/bin/python scripts/factory.py approve all   # approve every waiting idea
 .venv/bin/python scripts/insights.py report       # Instagram performance table
+.venv/bin/python scripts/factory.py health        # monitoring: outcomes, timings, sources, errors, alerts
 ```
 
 ---
@@ -177,6 +184,7 @@ factory/state/pixabay.key     factory/state/instagram.json   output/            
 | "Art Director" missing | Open the **Ollama** app (or `brew services start ollama`) |
 | A reel failed | Dashboard → *Failed* → **Retry** (the error is shown there) |
 | No real photos found | Add the Pixabay key (see above) |
+| Reels marked "dropped" | The quality gate found no good visuals even after every fallback — working as intended; the Brain avoids such topics next time |
 | Mac feels slow | Normal while FLUX / the video model / rendering run; they run one at a time. Pause from the dashboard |
 | Factory stops overnight | Keep the Mac plugged in; System Settings → Battery → prevent sleeping when the display is off |
 

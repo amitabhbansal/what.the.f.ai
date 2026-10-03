@@ -45,6 +45,10 @@ Reels ranked by % watched. The top ones show which genres, hook styles and forma
 propose more in that direction (and follow-ups / "part 2" of the best ones); avoid patterns at the bottom.
 Audience data outranks your own taste. Approved → do more like it (genres, formats, tone, visual style). Declined → read the reason and avoid that
 pattern. Revisions → apply that preference to every new idea too (e.g. "shorter", "less scientific", "funnier").
+**Dropped** (action `dropped`) → the factory's quality gate found no good real photos/footage for the topic even
+after every fallback. Prefer topics whose key beats are photographable real things (species, places, objects,
+events with archive photos/footage); avoid ideas whose beats are abstract, microscopic-only, or about one obscure
+object nobody photographed. Don't re-propose a dropped topic unless you can name the real images it would use.
 
 ## C. Strategy first
 
@@ -73,6 +77,12 @@ choose ONE specific topic that is:
 - **True and checkable** — facts must survive a fact-check; avoid contested science, medical/financial advice,
   politics, tragedies, real living people, brands, and copyrighted characters.
 - **Fresh** — not in history; vary formats (explainer, myth-vs-fact, "X explained with Y", quiz, ranking, story).
+- **DM-shareable** — Instagram's #1 ranking signal now is *sends per reach* (shares to DMs). Before picking a topic
+  answer: "Who would someone send this to, and why?" (a friend who loves sharks, the one who's always cold, a
+  history nerd, someone who says "that's fake"). If there's no obvious person to send it to, pick another topic.
+  Topics that make people say "no way, look at this" or settle an argument travel furthest.
+- **Searchable** — people now find Reels via Instagram search (keywords beat hashtags). The topic must have a
+  concrete, searchable subject name (a species, place, object, event) that goes into the caption.
 
 ## 2. Researcher — web search, verify every claim
 
@@ -99,7 +109,9 @@ Write `factory/queue/inbox/<slug>.json` (UTF-8 JSON, no comments) using this sch
   "kicker": "NATURE FACTS",
   "music": "short mood description",
   "music_file": "<one name from `factory.py music`>",
-  "caption": "Hook in the first ~55 characters, 1–2 punchy lines, no hashtags",
+  "caption": "Hook in the first ~55 characters with the searchable subject name, 1–2 punchy lines, no hashtags",
+  "keywords": ["flamingo", "pink flamingo", "animal facts"],
+  "share_line": "Send this to someone who thinks flamingos are born pink 🦩",
   "hashtags": ["flamingos", "animalfacts", "weirdfacts"],
   "pinned_comment": "Guess what colour they'd be on a diet of only seeds 👇",
   "sources": ["https://…", "https://…"],
@@ -144,6 +156,12 @@ Writing rules (the validator enforces most of them):
   event, phenomenon) → the Scout searches real photos/footage first (free-licence libraries → public domain → the
   wider web, credited) and uses AI only as the last resort. `"concept"` for abstract/hypothetical/stylised ideas →
   AI image first. Most scenes in this brand are `"real"`.
+- `keywords` (required, 3–6): the words people would type into Instagram search to find this (subject name,
+  common name + scientific/colloquial variant, topic). The caption's **first line must contain at least one** of
+  them verbatim (case-insensitive) — that's what Instagram's search and recommendations index.
+- `share_line` (required, ≤ 14 words): the "send this to…" line, specific and funny/relatable, aimed at ONE kind
+  of person ("Send this to your friend who's scared of the ocean 🌊"). It goes in the caption (line 2) and is the
+  carousel's last slide. Never generic ("share this!") and never engagement bait.
 - `pinned_comment` (optional but recommended): a comment the owner pins after posting that invites replies
   (a guess, an opinion, "Part 2?") — no engagement bait like "comment YES".
 - `series_tag` (optional): use for a named series, e.g. "ANIMALS THAT SHOULDN'T EXIST · PT 2" (otherwise the

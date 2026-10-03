@@ -113,6 +113,8 @@ def note(slug, detail):
 
 def _close_phase(p, now):
     ph, t0 = p.get("phase"), p.get("phase_started")
+    if ph and t0:
+        p.setdefault("durations", {})[ph] = round(p.get("durations", {}).get(ph, 0) + now - t0, 1)
     if not ph or not t0 or ph == "review" or now - t0 < 2:
         return
     avg = _read_json(PHASE_TIMES, {})
@@ -121,13 +123,60 @@ def _close_phase(p, now):
     _write_json(PHASE_TIMES, avg)
 
 
-def progress_done(slug):
+def progress_done(slug, outcome=None, **extra):
+    """Close a job's live progress; with an outcome, append a run report to runs.jsonl (monitoring)."""
     now = time.time()
     with _plock:
         d = _read_json(PROG, {})
-        if slug in d:
-            _close_phase(d.pop(slug), now)
+        p = d.pop(slug, None)
+        if p:
+            _close_phase(p, now)
             _write_json(PROG, d)
+    if outcome:
+        rep = {"ts": datetime.datetime.now().isoformat(timespec="seconds"), "slug": slug, "outcome": outcome,
+               "minutes": round((now - p["started"]) / 60, 1) if p and p.get("started") else None,
+               "phase_seconds": (p or {}).get("durations", {})}
+        try:
+            rep.update(visual_report(slug))
+        except Exception as e:
+            rep["report_error"] = str(e)[:200]
+        rep.update(extra)
+        with RUNS.open("a") as fh:
+            fh.write(json.dumps(rep, ensure_ascii=False) + "\n")
+
+
+RUNS = ST / "runs.jsonl"
+ERRLOG = ST / "errors.log"
+
+
+def log_error(where, exc=None):
+    """Full traceback to errors.log (events.log keeps the one-line summary)."""
+    import traceback
+    with ERRLOG.open("a") as fh:
+        fh.write(f"\n===== {datetime.datetime.now():%Y-%m-%d %H:%M:%S} {where}\n")
+        fh.write("".join(traceback.format_exception(exc)) if exc else traceback.format_exc())
+
+
+def visual_report(slug):
+    """Where each scene's visual came from + Art Director scores (for runs.jsonl and the quality gate)."""
+    ch = choices(slug)
+    scenes, providers = [], {}
+    for key, c in sorted(ch.items()):
+        i = int(key)
+        lst = {x["id"]: x for x in cands(slug, i)}
+        pick = lst.get(c.get("chosen")) or {}
+        prov = pick.get("provider") or ("flux-ai" if pick.get("kind") == "ai" else "?")
+        providers[prov.split("/")[0]] = providers.get(prov.split("/")[0], 0) + 1
+        g = gen_dir(slug)
+        moving = (g / f"{key}.broll.mp4").exists() or (g / f"{key}.clip.mp4").exists()
+        scenes.append({"i": i, "pick": c.get("chosen"), "kind": pick.get("kind"), "provider": prov,
+                       "score": c.get("score"), "video": c.get("video"), "moving": moving,
+                       "judge_errors": sum(x.get("judge_errors", 0) for x in lst.values())})
+    sc = [x["score"] for x in scenes if x["score"] is not None]
+    return {"scenes": len(scenes), "real": sum(1 for x in scenes if x["kind"] == "stock"),
+            "ai": sum(1 for x in scenes if x["kind"] == "ai"), "moving": sum(1 for x in scenes if x["moving"]),
+            "avg_score": round(sum(sc) / len(sc), 1) if sc else None, "min_score": min(sc) if sc else None,
+            "providers": providers, "judge_errors": sum(x["judge_errors"] for x in scenes), "per_scene": scenes}
 
 
 def worker_pid():
@@ -237,6 +286,14 @@ def validate_spec(spec):
         errs.append("3–5 hashtags (Instagram treats more as spam; they classify, not boost)")
     if len(spec.get("caption", "")) > 0 and len(spec["caption"].split("\n")[0]) > 160:
         errs.append("caption first line ≤ 160 chars — the hook must sit in the first ~55 characters")
+    kw = spec.get("keywords") or []
+    if not (isinstance(kw, list) and 3 <= len(kw) <= 6 and all(isinstance(k, str) and k.strip() for k in kw)):
+        errs.append("keywords: 3–6 Instagram-search keywords (subject name first) are required")
+    elif not any(k.lower().strip() in spec.get("caption", "").split("\n")[0].lower() for k in kw):
+        errs.append("caption first line must contain at least one of the keywords verbatim (Instagram search indexes it)")
+    sl = str(spec.get("share_line") or "")
+    if not (3 <= words(sl) <= 14):
+        errs.append('share_line (3–14 words) is required: a specific "send this to…" line for DM shares')
     seen = {h["slug"] for h in history()} | {p.stem for d in ["proposed", "declined", "ready", "producing", "review", "finishing", "done"]
                                               for p in (Q / d).glob("*.json")}
     if spec["slug"] in seen:
@@ -456,14 +513,22 @@ def choices(slug):
     return json.loads(f.read_text()) if f.exists() else {}
 
 
+def use_still(slug, i, c):
+    """Make candidate c the scene's still (NN.png). Photo candidates are stored as JPEG to save disk → convert."""
+    src, out = gen_dir(slug) / "cand" / c["file"], gen_dir(slug) / ("%02d.png" % i)
+    if src.suffix == ".png":
+        shutil.copy(src, out)
+    else:
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(src), "-frames:v", "1", str(out)], check=True)
+
+
 def ensure_chosen(slug, i):
-    """Make NN.png exist (defaults to the first candidate until the user picks one)."""
+    """Make NN.png exist (defaults to the first still candidate until someone picks one)."""
     out = gen_dir(slug) / ("%02d.png" % i)
-    lst = cands(slug, i)
+    lst = [c for c in cands(slug, i) if c["kind"] in ("ai", "stock")]
     if not out.exists() and lst:
         ch = choices(slug).get("%02d" % i, {}).get("chosen")
-        c = next((c for c in lst if c["id"] == ch), lst[0])
-        shutil.copy(gen_dir(slug) / "cand" / c["file"], out)
+        use_still(slug, i, next((c for c in lst if c["id"] == ch), lst[0]))
 
 
 def add_ai_candidate(slug, i, prompt, seed):
@@ -667,7 +732,7 @@ def stage_images(spec):
             ok = auto and score is not None and score >= agents.GOOD_ENOUGH
             ch[key] = {"chosen": cid, "approved": ok, "by": "agent", "score": score, "video": vid}
             _save_choices(slug, ch)
-            shutil.copy(gen_dir(slug) / "cand" / next(c["file"] for c in cands(slug, i) if c["id"] == cid), gen_dir(slug) / f"{key}.png")
+            use_still(slug, i, next(c for c in cands(slug, i) if c["id"] == cid))
             if agent:
                 log(f"  🤖 {slug}/{key}: picked {cid} ({score}/10)" + (f" + b-roll {vid}" if vid else "") +
                     ("" if ok else " — needs your look"))
@@ -829,6 +894,10 @@ def stage(spec_path):
     th.join()
     if voice_err:
         raise RuntimeError("voice/prep failed:\n" + voice_err["e"])
+    why = quality_gate(spec)
+    if why:
+        drop_reel(spec_path, why)
+        return "declined"
     if flagged:
         progress(slug, "review", detail=f"{len(flagged)} scene(s) need your look on the dashboard")
         log(f"🖼 {slug}: {len(flagged)} scene(s) need your review")
@@ -836,6 +905,39 @@ def stage(spec_path):
     progress(slug, "images", 1, 1, "all visuals approved — waiting for the render lane")
     log(f"🤖 {slug}: all visuals approved by the Art Director")
     return "finishing"
+
+
+def quality_gate(spec):
+    """After every fallback (licensed photos → web → Fixer retry → AI image; footage → AI clip → still) decide if
+    the reel is good enough to make. Returns a reason to DROP it, or None. Bad content hurts the page more than a
+    missing post; the Brain learns from the dropped-idea feedback."""
+    import agents
+    if not agents.available() or settings()["image_review"] != "auto":
+        return None  # manual mode: the human decides
+    ch = choices(spec["slug"])
+    scores = {int(k): v.get("score") for k, v in ch.items() if v.get("by") != "user"}
+    known = {i: s for i, s in scores.items() if s is not None}
+    if len(known) < max(3, len(scores) // 2):
+        return None  # the Art Director couldn't judge enough scenes — let the human review instead
+    weak = sorted(i for i, s in known.items() if s < agents.GOOD_ENOUGH)
+    first = min(scores) if scores else 0
+    if first in weak:
+        return f"no good visual for the hook (scene 1 scored {known[first]}/10 after all fallbacks)"
+    limit = max(2, -(-len(scores) // 4))  # ~25%+ weak scenes → drop; a single weak non-hook scene goes to review
+    if len(weak) >= limit:
+        return f"{len(weak)}/{len(scores)} scenes had no good visual after all fallbacks (scenes {', '.join(str(i + 1) for i in weak)})"
+    return None
+
+
+def drop_reel(spec_path, reason):
+    """Quality gate said no: record why (the Brain reads it), free the disk, keep the topic out of history."""
+    slug = spec_path.stem
+    (Q / "declined" / f"{slug}.reason.txt").write_text(f"dropped by quality gate: {reason}\n")
+    feedback(slug, "dropped", reason)
+    log(f"🗑 dropped {slug}: {reason}")
+    progress_done(slug, "dropped", reason=reason)
+    for d in (gen_dir(slug), ROOT / "projects" / slug):
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def credits(spec):
@@ -875,6 +977,13 @@ def finish(spec_path):
         if src.exists():
             shutil.move(str(src), day / f"{slug}{ext}")
     contact = day / f"{slug}.sheet.jpg"
+    try:  # carousel twin of the reel (same images + script, ~9x saves on Instagram) — never blocks the reel
+        import carousel
+        slides = carousel.build(spec, gen_dir(slug), day)
+        log(f"  🎠 {slug}: carousel with {len(slides)} slides")
+    except Exception as e:
+        log_error(f"carousel {slug}", e)
+        log(f"  carousel skipped for {slug}: {str(e)[:150]}")
     d = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(day / f"{slug}.mp4")],
                              capture_output=True, text=True).stdout.strip() or 20)
     sel = "+".join(f"eq(n\\,{int(d * 30 * k)})" for k in (0.05, 0.2, 0.35, 0.5, 0.65, 0.8, 0.97))
@@ -882,8 +991,8 @@ def finish(spec_path):
                     "-frames:v", "1", str(contact)])
     with HIST.open("a") as fh:
         fh.write(json.dumps({"slug": slug, "title": spec["title"], "genre": spec["genre"], "date": f"{datetime.date.today()}",
-                             "file": str(day / f"{slug}.mp4"), "seconds": round(d, 1)}) + "\n")
-    progress_done(slug)
+                             "file": str((day / f"{slug}.mp4").relative_to(ROOT)), "seconds": round(d, 1)}) + "\n")
+    progress_done(slug, "done", seconds=round(d, 1), mb=round((day / f"{slug}.mp4").stat().st_size / 1e6, 1))
     log(f"✓ done {slug} → {day / (slug + '.mp4')} ({d:.1f}s) · trimmed {trim_done(slug) / 1e6:.0f} MB of working files")
 
 
@@ -896,6 +1005,7 @@ def purge(slug):
     targets = [ROOT / "projects" / slug, gen_dir(slug), ROOT / "specs" / f"{slug}.json"]
     targets += [Q / d / f"{slug}{ext}" for d in ("done", "failed") for ext in (".json", ".errors.txt")]
     targets += (list(OUT.glob(f"*/{slug}.txt")) + list(OUT.glob(f"*/{slug}.sheet.jpg")) + list(OUT.glob(f"*/{slug}.cover.jpg"))
+                + list(OUT.glob(f"*/{slug}.carousel")) + list(OUT.glob(f"*/{slug}.carousel.txt"))
                 + [ROOT / "output" / f"{slug}.txt", ROOT / "output" / f"{slug}.cover.jpg"])
     for t in targets:
         if t.is_dir():
@@ -908,18 +1018,16 @@ def purge(slug):
 
 
 def trim_done(slug):
-    """After a reel is delivered keep only what a re-edit needs: drop rejected candidates, render copies, snapshots."""
+    """After a reel is delivered keep only what a re-render needs: the chosen stills/clips (assets/gen/<slug>/NN.*),
+    the candidate metadata (credits) and the project's script/audio. Candidate media, render copies and the project's
+    image copies (rebuilt from assets/gen by `make_video.py build`) are removed."""
     g = gen_dir(slug)
-    keep = {c.get("chosen") for c in choices(slug).values()} | {c.get("video") for c in choices(slug).values()}
     freed = 0
     for f in (g / "cand").glob("*"):
-        if f.suffix == ".json":
-            continue
-        cid = re.sub(r"^\d\d-", "", f.stem)
-        if cid not in keep:
+        if f.suffix != ".json":
             freed += f.stat().st_size
             f.unlink()
-    for d in (ROOT / "projects" / slug / "renders", ROOT / "projects" / slug / "snapshots"):
+    for d in (ROOT / "projects" / slug / "renders", ROOT / "projects" / slug / "snapshots", ROOT / "projects" / slug / "public"):
         if d.exists():
             freed += sum(x.stat().st_size for x in d.rglob("*") if x.is_file())
             shutil.rmtree(d, ignore_errors=True)
@@ -928,9 +1036,21 @@ def trim_done(slug):
     return freed
 
 
+def rotate_logs(limit=5_000_000, keep=3):
+    for f in (LOG, ERRLOG, ST / "worker.out", ST / "dashboard.out"):
+        if f.exists() and f.stat().st_size > limit:
+            for k in range(keep - 1, 0, -1):
+                a = f.with_name(f"{f.name}.{k}")
+                if a.exists():
+                    a.replace(f.with_name(f"{f.name}.{k + 1}"))
+            f.replace(f.with_name(f"{f.name}.1"))
+            f.touch()
+
+
 def janitor():
     """For every finished reel whose .mp4 the user deleted, remove its project, images, clips and metadata.
     The history line stays (marked deleted) so the brain never repeats that topic."""
+    rotate_logs()
     if not HIST.exists():
         return 0
     rows = [json.loads(l) for l in HIST.read_text().splitlines() if l.strip()]
@@ -940,8 +1060,8 @@ def janitor():
             continue
         f = pathlib.Path(h["file"])
         f = f if f.is_absolute() else ROOT / f
-        if f.exists():
-            continue
+        if f.exists() or (OUT / str(h.get("date", "")) / f"{h['slug']}.mp4").exists():
+            continue  # (second check keeps history portable when the project folder moves to another Mac)
         gone = purge(h["slug"])
         h["deleted"] = f"{datetime.date.today()}"
         n += 1
@@ -963,7 +1083,7 @@ def choose_image(slug, i, cid):
     prev = ch.get("%02d" % i, {})
     ch["%02d" % i] = {"chosen": cid, "approved": True, "by": "user", "video": prev.get("video")}
     _save_choices(slug, ch)
-    shutil.copy(gen_dir(slug) / "cand" / c["file"], gen_dir(slug) / ("%02d.png" % i))
+    use_still(slug, i, c)
     return True
 
 
@@ -1038,7 +1158,7 @@ def cancel_video(slug, reason=""):
             (Q / "declined" / f"{slug}.reason.txt").write_text(f"cancelled at {d}: {reason}\n")
             feedback(slug, "cancelled", reason)
             log(f"🚫 cancelled {slug} ({d})")
-            progress_done(slug)
+            progress_done(slug, "cancelled", reason=reason)
             return True
     return False
 
@@ -1093,6 +1213,7 @@ def worker():
                 os.killpg(current["proc"].pid, signal.SIGTERM)
             except Exception:
                 pass
+        current["exiting"] = True  # keep producing/<slug>.phase so the next worker resumes the right phase
         log("worker stopped")
         PIDF.unlink(missing_ok=True)
         sys.exit(0)
@@ -1147,12 +1268,23 @@ def worker():
             shutil.move(str(cur), Q / ("finishing" if phase == "finish" else "ready") / cur.name)
             log(f"⏸ paused during {cur.stem} — will continue from where it left off")
         except Exception as e:
-            shutil.move(str(cur), Q / "failed" / cur.name)
-            (Q / "failed" / f"{cur.stem}.errors.txt").write_text(str(e)[-4000:])
-            progress_done(cur.stem)
-            log(f"✗ failed {cur.stem}: {str(e).splitlines()[0][:200]}")
+            log_error(f"{phase} {cur.stem}", e)
+            tries = _read_json(ST / "retries.json", {})
+            first = (str(e).splitlines() or [""])[0][:200]
+            if tries.get(cur.stem, 0) < 1:  # transient trouble (network, timeout, memory) → one automatic retry
+                tries[cur.stem] = tries.get(cur.stem, 0) + 1
+                _write_json(ST / "retries.json", tries)
+                back = Q / ("finishing" if phase == "finish" else "ready") / cur.name
+                shutil.move(str(cur), back)
+                log(f"↻ {cur.stem} hit an error ({first}) — retrying once")
+            else:
+                shutil.move(str(cur), Q / "failed" / cur.name)
+                (Q / "failed" / f"{cur.stem}.errors.txt").write_text(str(e)[-4000:])
+                progress_done(cur.stem, "failed", phase=phase, error=first)
+                log(f"✗ failed {cur.stem}: {first}")
         finally:
-            (Q / "producing" / f"{cur.stem}.phase").unlink(missing_ok=True)
+            if not current.get("exiting"):
+                (Q / "producing" / f"{cur.stem}.phase").unlink(missing_ok=True)
 
 
 # ─────────────────────────── controls ───────────────────────────
@@ -1185,6 +1317,95 @@ def status(as_json=False):
     print(f"Videos made: {len(h)}")
     for e in events:
         print("  " + e)
+
+
+def _dir_mb(p):
+    try:
+        out = subprocess.run(["du", "-sk", str(p)], capture_output=True, text=True, timeout=30).stdout.split()
+        return round(int(out[0]) / 1024) if out else 0
+    except Exception:
+        return None
+
+
+def health(as_json=False, days=7, quiet=False):
+    """Monitoring summary: outcomes, timings, visual sources/quality, motion, errors, stuck jobs, disk — + alerts.
+    quiet=True just returns the dict (dashboard)."""
+    now = time.time()
+    since = datetime.datetime.now() - datetime.timedelta(days=days)
+    runs = [json.loads(l) for l in RUNS.read_text().splitlines() if l.strip()] if RUNS.exists() else []
+    runs = [r for r in runs if datetime.datetime.fromisoformat(r["ts"]) >= since]
+    by = lambda o: [r for r in runs if r["outcome"] == o]
+    done = by("done")
+    avg = lambda xs: round(sum(xs) / len(xs), 1) if xs else None
+    phase_avg = {}
+    for r in done:
+        for ph, sec in (r.get("phase_seconds") or {}).items():
+            phase_avg.setdefault(ph, []).append(sec)
+    events = LOG.read_text().splitlines()[-4000:] if LOG.exists() else []
+    recent = [e for e in events if e[:19] >= since.strftime("%Y-%m-%d %H:%M:%S")]
+    hits = {}
+    for e in recent:
+        m = re.search(r"\s(stock|web|b-roll) \S+ “[^”]*”: (\d+) (?:photo|clip)", e)
+        if m:
+            k = hits.setdefault(m.group(1), [0, 0])
+            k[0] += 1
+            k[1] += int(m.group(2)) > 0
+    timeouts = sum("Art Director timed out" in e for e in recent)
+    prog = _read_json(PROG, {})
+    stuck = [s for s, p in prog.items() if p.get("phase") not in ("review", "scout") and now - p.get("updated", now) > 45 * 60]
+    q = {d: len(list((Q / d).glob("*.json"))) for d in ("proposed", "ready", "review", "finishing", "failed")}
+    last_err = []
+    if ERRLOG.exists():
+        last_err = [l for l in ERRLOG.read_text().splitlines() if l.startswith("=====")][-5:]
+    disk = {k: _dir_mb(ROOT / k) for k in ("output", "projects", "assets/gen", ".models")}
+    free_gb = round(shutil.disk_usage(ROOT).free / 1e9)
+    h = {"window_days": days, "worker": bool(worker_pid()), "paused": PAUSED.exists(),
+         "outcomes": {o: len(by(o)) for o in ("done", "dropped", "failed", "cancelled")},
+         "avg_minutes_per_reel": avg([r["minutes"] for r in done if r.get("minutes")]),
+         "avg_phase_seconds": {k: avg(v) for k, v in phase_avg.items()},
+         "avg_score": avg([r["avg_score"] for r in done if r.get("avg_score") is not None]),
+         "real_share": avg([r["real"] / r["scenes"] for r in done if r.get("scenes")]),
+         "moving_share": avg([r["moving"] / r["scenes"] for r in done if r.get("scenes")]),
+         "source_hit_rate": {k: f"{v[1]}/{v[0]}" for k, v in hits.items()},
+         "judge_timeouts": timeouts, "stuck": stuck, "queue": q, "recent_errors": last_err,
+         "disk_mb": disk, "free_gb": free_gb,
+         "drop_reasons": [r.get("reason") for r in by("dropped")][-5:]}
+    alerts = []
+    if not h["worker"] and not h["paused"]:
+        alerts.append("worker is not running — run resume")
+    if stuck:
+        alerts.append(f"no progress for 45+ min: {', '.join(stuck)}")
+    if q["failed"]:
+        alerts.append(f"{q['failed']} reel(s) in failed/ — see errors.log")
+    for k, v in hits.items():
+        if v[0] >= 5 and v[1] == 0:
+            alerts.append(f"{k} search returned nothing {v[0]} times in a row — source broken?")
+    if timeouts >= 5:
+        alerts.append(f"Art Director timed out {timeouts}× — Ollama overloaded?")
+    if runs and len(by("dropped")) > max(2, len(runs) // 3):
+        alerts.append("many reels dropped by the quality gate — ideas may be too hard to illustrate")
+    if free_gb < 25:
+        alerts.append(f"only {free_gb} GB disk free")
+    if q["ready"] == 0 and q["proposed"] == 0:
+        alerts.append("nothing approved or proposed — the Brain may not be running")
+    h["alerts"] = alerts
+    if quiet:
+        return h
+    if as_json:
+        print(json.dumps(h, indent=1, ensure_ascii=False))
+        return h
+    print(f"Health (last {days} days)  worker: {'on' if h['worker'] else 'OFF'}{'  ⏸ paused' if h['paused'] else ''}")
+    print(f"  reels: {h['outcomes']}  · avg {h['avg_minutes_per_reel']} min/reel · avg score {h['avg_score']}")
+    print(f"  real-photo share {h['real_share']} · moving-scene share {h['moving_share']} · judge timeouts {timeouts}")
+    print(f"  phase avg (s): {h['avg_phase_seconds']}")
+    print(f"  source hit rate: {h['source_hit_rate']}")
+    print(f"  queue: {q} · disk MB {disk} · free {free_gb} GB")
+    for r in h["drop_reasons"]:
+        print(f"  dropped: {r}")
+    for e in last_err:
+        print(f"  error: {e.strip('= ')}")
+    print("  ✅ no alerts" if not alerts else "\n".join(f"  ⚠️ {a}" for a in alerts))
+    return h
 
 
 def stop():
@@ -1296,6 +1517,8 @@ if __name__ == "__main__":
     elif c == "insights":
         import insights
         insights.report()
+    elif c == "health":
+        health("--json" in a, int(next((x for x in a[1:] if x.isdigit()), 7)))
     elif c == "cleanup":
         print(f"🧹 cleaned {janitor()} deleted reel(s)")
     elif c == "set":
