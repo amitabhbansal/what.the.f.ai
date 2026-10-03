@@ -140,18 +140,18 @@ def frame(spec, f, dur, cue, proj_dir, n_steps, step_no):
                     f'<span class="{P}-chip">{E(tag)}</span></div>')
         body.append(f'<div id="{P}-headcard" class="{P}-title" style="top:{SAFE_TOP + 130}px;font-size:{fs}px">{head}</div>')
         js.append(f'tl.fromTo("#{P}-kicker", {{ y: -30, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.25, ease: "power3.out" }}, 0);')
-        js.append(f'tl.fromTo("#{P}-headcard .{P}-w", {{ y: 50, opacity: 0, scale: 0.9 }}, {{ y: 0, opacity: 1, scale: 1, '
-                  f'duration: 0.32, ease: "back.out(1.7)", stagger: 0.06 }}, 0.0);')
+        js.append(f'tl.fromTo("#{P}-headcard .{P}-w", {{ opacity: 0, scale: 0.82 }}, {{ opacity: 1, scale: 1, '
+                  f'duration: 0.32, ease: "back.out(1.2)", stagger: 0.06 }}, 0.0);')
     elif L == "cta":
         body.append(f'<div id="{P}-headcard" class="{P}-title" style="top:640px;font-size:{title_size(f["text"], True)}px;text-align:left">{head}</div>')
         body.append(f'<div id="{P}-follow" style="position:absolute;left:{SAFE_LEFT}px;top:1020px">'
                     f'<span class="{P}-chip" style="font-size:38px;padding:16px 28px">FOLLOW FOR MORE</span></div>')
-        js.append(f'tl.fromTo("#{P}-headcard .{P}-w", {{ y: 50, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.3, ease: "power3.out", stagger: 0.07 }}, 0.05);')
+        js.append(f'tl.fromTo("#{P}-headcard .{P}-w", {{ opacity: 0, scale: 0.85 }}, {{ opacity: 1, scale: 1, duration: 0.3, ease: "power3.out", stagger: 0.07 }}, 0.05);')
         js.append(f'tl.fromTo("#{P}-follow", {{ scale: 0.6, opacity: 0 }}, {{ scale: 1, opacity: 1, duration: 0.35, ease: "back.out(2.2)" }}, {max(0.6, dur - 1.4):.2f});')
     else:
         body.append(f'<div id="{P}-headcard" class="{P}-label"><div class="{P}-num">{step_no}</div><div class="{P}-ltext">{head}</div></div>')
         js.append(f'tl.fromTo("#{P}-headcard .{P}-num", {{ scale: 0.4, opacity: 0 }}, {{ scale: 1, opacity: 1, duration: 0.3, ease: "back.out(2)" }}, 0.05);')
-        js.append(f'tl.fromTo("#{P}-headcard .{P}-w", {{ y: 30, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.28, ease: "power3.out", stagger: 0.05 }}, 0.1);')
+        js.append(f'tl.fromTo("#{P}-headcard .{P}-w", {{ opacity: 0, scale: 0.85 }}, {{ opacity: 1, scale: 1, duration: 0.28, ease: "power3.out", stagger: 0.05 }}, 0.1);')
     if has_hi:
         js.append(f'tl.fromTo(".{P}-hi", {{ scale: 1 }}, {{ keyframes: [{{ scale: 1.12, duration: 0.12 }}, {{ scale: 1, duration: 0.2 }}] }}, {max(cue, 0.4):.2f});')
     return css, "\n      ".join(body), "".join(root_extra), js

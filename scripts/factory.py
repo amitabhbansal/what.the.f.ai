@@ -1399,7 +1399,8 @@ def health(as_json=False, days=7, quiet=False):
             k[1] += int(m.group(2)) > 0
     timeouts = sum("Art Director timed out" in e for e in recent)
     prog = _read_json(PROG, {})
-    stuck = [s for s, p in prog.items() if p.get("phase") not in ("review", "scout") and now - p.get("updated", now) > 45 * 60]
+    stuck = [s for s, p in prog.items() if p.get("phase") not in ("review", "scout") and now - p.get("updated", now) > 45 * 60
+             and (Q / "producing" / f"{s}.json").exists()]
     q = {d: len(list((Q / d).glob("*.json"))) for d in ("proposed", "ready", "review", "finishing", "failed")}
     last_err = []
     if ERRLOG.exists():

@@ -668,8 +668,9 @@ def render(spec, proj):
     if spec.get("caption") or spec.get("hashtags") or spec.get("sources"):
         cap = spec.get("caption", spec["title"]) + (f"\n{spec['share_line']}" if spec.get("share_line") else "")
         side = [cap, "", " ".join("#" + h.lstrip("#") for h in spec.get("hashtags", []))]
-        alt = spec.get("alt_text") or (f"Short video about {spec['title'].rstrip('?.!')}: "
-                                       + "; ".join(s["text"] for s in spec["scenes"] if s.get("text"))[:240] + ".")
+        beats = [s_["text"] for s_ in spec["scenes"][1:] if s_.get("text") and s_["text"].lower() != spec["title"].lower()]
+        alt = spec.get("alt_text") or (f"Short fact video: {spec['title'].rstrip('?.!')}. Scenes show: "
+                                       + ", ".join(beats)[:220].lower() + ".")
         side += ["", "Alt text:", alt]
         if spec.get("sources"):
             side += ["", "Sources:"] + [f"- {u}" for u in spec["sources"]]
