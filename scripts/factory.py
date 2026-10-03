@@ -1245,6 +1245,9 @@ def worker():
     log("worker started")
     for lock in ROOT.glob("assets/gen/*/.scouting"):  # scouts of a previous worker are gone
         lock.unlink(missing_ok=True)
+    with _plock:  # studio-lane progress from a previous worker is stale (the job restarts and re-reports)
+        _write_json(PROG, {k: v for k, v in _read_json(PROG, {}).items() if v.get("phase") in ("review",)
+                           or (v.get("phase") == "scout" and (gen_dir(k) / ".prefetched").exists())})
     for _ in range(SCOUT_THREADS):
         threading.Thread(target=prefetch_loop, daemon=True).start()
 
