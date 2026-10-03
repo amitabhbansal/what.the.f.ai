@@ -29,7 +29,10 @@ Dug up by AI · new one daily 👇" · highlights: Start here · Animals · Spac
 - When a reel beats the account median on shares/reach AND saves/reach → make a Part 2 within 48 h.
 
 ## Cadence & posting (manual, by the owner's human)
-- 1–2 reels/day at consistent times; test morning (8–9 am) vs evening (7–9 pm) local, keep the winner.
+- **Owner's capacity (decided 2026-10-03): 1 reel a day + 1 carousel every 2–3 days.** So the factory needs
+  ~7 reels/week; quality over quantity — never lower the bar to fill a slot. Carousels reuse the reel's assets
+  (post them 1–3 days after the reel, ideally on the best-performing topics).
+- Consistent time; test morning (8–9 am) vs evening (7–9 pm) local, keep the winner.
 - Use **Trial Reels** (non-followers only) for new hook styles once the feature is available on the account.
 - Upload the `.cover.jpg` as the cover. Paste the caption + hashtags from the `.txt`; post the pinned comment.
 
