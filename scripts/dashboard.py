@@ -93,7 +93,7 @@ function toast(msg, ok=true){const w=$('#toasts'); const d=document.createElemen
 function playingWithin(el){return !!el && $$('video,audio',el).some(v=>!v.paused && !v.ended)}
 function editingWithin(el){return !!el && (el.contains(document.activeElement) && /^(TEXTAREA|INPUT|SELECT)$/.test(document.activeElement.tagName))}
 function patch(id, html, sig, force=false){const el=document.getElementById(id); if(!el) return; if(!force && S.sigs[id]===sig) return; if(!force && (playingWithin(el) || editingWithin(el) || el.dataset.busy==='1')) return; el.innerHTML=html; el.classList.remove('loading'); S.sigs[id]=sig; hydrateTabs(); applyLogFilter(); maybeScrollReview();}
-function hydrateTabs(){S.activeTab=normTab(S.activeTab); $$('.nav button').forEach(b=>{const on=normTab(b.dataset.tab)===S.activeTab; b.classList.toggle('active',on); if(on) setTimeout(()=>b.scrollIntoView({block:'nearest',inline:'center'}),0)}); $$('.view').forEach(v=>v.classList.toggle('active', v.id==='tab-'+S.activeTab));}
+function hydrateTabs(){S.activeTab=normTab(S.activeTab); $$('.nav button').forEach(b=>{const on=normTab(b.dataset.tab)===S.activeTab; b.classList.toggle('active',on);}); $$('.view').forEach(v=>v.classList.toggle('active', v.id==='tab-'+S.activeTab));}
 function setBadge(id,n){const b=$(id); if(!b) return; b.textContent=n?String(n):''; b.hidden=!n;}
 function updateCounts(c={}){setBadge('#badge-ideas',(c.proposed||0)+(c.revise||0)); setBadge('#badge-ready',c.finished||0); setBadge('#badge-system',c.alerts||0);}
 function maybeScrollReview(){if(location.hash==='#review' && S.activeTab==='home'){const el=$('#review-section'); if(el && !el.classList.contains('loading')) setTimeout(()=>el.scrollIntoView({block:'start'}),60);}}
@@ -922,6 +922,17 @@ def render_controls():
 
 
 ROADMAP = ROOT / "factory" / "brain" / "ROADMAP.json"
+NAV_FIX = """
+@media (max-width:1099px){
+  .nav-wrap{position:static}
+  .nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;overflow:visible;padding:4px 0 14px;scroll-snap-type:none}
+  .nav button{width:100%;min-width:0;justify-content:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+              font-size:13px;padding:9px 8px;min-height:40px;flex:none}
+  .nav-fade{display:none}
+}
+@media (max-width:520px){ .nav{grid-template-columns:repeat(2,minmax(0,1fr))} }
+"""
+
 ROADMAP_VOTES = fx.ST / "roadmap_votes.json"
 
 def read_roadmap():
@@ -965,7 +976,7 @@ def render_settings():
 
 
 def page():
-    return f"""<!doctype html><html><head><meta charset="utf-8"><title>what.the.f.ai · Content Factory</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="/assets/mark.png"><style>{CSS}</style></head><body>
+    return f"""<!doctype html><html><head><meta charset="utf-8"><title>what.the.f.ai · Content Factory</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="/assets/mark.png"><style>{CSS}{NAV_FIX}</style></head><body>
 <header class="topbar"><div class="topbar-inner"><div class="brand"><img src="/assets/mark.png" alt=""><div><h1>what.the.f.ai</h1><span>local Reels factory</span></div></div><div id="topbar-dynamic" class="loading"><div class="top-actions"><span class="chip">Loading…</span></div></div></div></header>
 <main class="app-shell"><div class="nav-wrap"><nav class="nav" aria-label="Dashboard"><button data-tab="home">🏠 Home</button><button data-tab="ideas">💡 Ideas <span id="badge-ideas" class="tab-badge" hidden></span></button><button data-tab="library">📤 Ready to post <span id="badge-ready" class="tab-badge" hidden></span></button><button data-tab="analytics">📊 Analytics</button><button data-tab="roadmap">🧭 From your admin</button><button data-tab="system">⚙️ System <span id="badge-system" class="tab-badge" hidden></span></button></nav><div class="nav-fade"></div></div><div class="content">
 <section id="tab-home" class="view"><div id="needs-section" class="loading"></div><div id="hero" class="loading"></div><div id="lanes-section" class="loading"></div><div id="review-section" class="loading home-review"></div><div id="queue-board" class="loading"></div></section>
