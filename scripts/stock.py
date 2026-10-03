@@ -17,7 +17,7 @@ ST = ROOT / "factory" / "state"
 UA = "HiggsfieldLocalFactory/1.0 (personal content tool; contact: local user)"
 FILLER = set("""close up closeup macro photo photograph image picture shot view detail of a an the with and in on at to
 from for by glowing burning stack covering proud standing dramatic beautiful high quality hd 4k background vintage old
-large small big tiny wide aerial top side front showing""".split())
+large small big tiny wide aerial top side front showing full over under near into across through about very""".split())
 
 
 def _key(name):
@@ -65,22 +65,41 @@ def core_words(query):
     return [w for w in words if w.lower() not in FILLER] or words
 
 
-def relevant(text, core):
+# words too generic to identify a subject on their own ("swimming closeup" must never stand in for "axolotl")
+GENERIC = set("""swimming swim underwater water ocean sea lake river sky night day light dark people person man woman men women
+kid kids child children crowd city street road building house room home pile heap group raw metal us usa uk modern
+production facility factory running run flying fly walking walk moving falling jumping eating sleeping looking
+slow fast motion timelapse time lapse scene nature animal animals wildlife background texture surface ground floor
+field forest tree trees grass snow ice rock rocks stone sand beach mountain cloud clouds sun rain fire smoke
+red blue green white black yellow orange purple pink gold silver brown grey gray""".split())
+
+
+def anchor(query):
+    """The subject word a result must contain: the first core word that isn't generic ('axolotl' in 'axolotl swimming
+    closeup', 'pennies' in 'pile of US pennies', 'icicle' in 'icicle underwater antarctica')."""
+    core = core_words(query)
+    return next((w for w in core if w.lower() not in GENERIC and len(w) >= 3), core[0] if core else "")
+
+
+def relevant(text, core, must=""):
     toks = {_stem(t) for t in re.findall(r"[A-Za-z0-9']+", text.lower())}
     need = [_stem(w) for w in core]
     hits = sum(1 for w in need if w in toks)
+    if must and _stem(must.lower()) not in toks:
+        return False, hits
     return hits >= max(1, math.ceil(len(need) * 0.6)), hits
 
 
 def relaxed(query):
-    """Full query first, then shorter keyword versions (long queries often match nothing)."""
+    """Full query first, then shorter keyword versions (long queries often match nothing). Every version keeps the
+    subject (anchor) — dropping it is how "axolotl swimming" turned into videos of swimmers."""
     core = core_words(query)
+    a = anchor(query)
+    rest = [w for w in core if w.lower() != a.lower()]
     seen, out = set(), []
-    tail = [w for w in core if len(w) >= 4]
-    for q in [query, " ".join(core), " ".join(core[:3]), " ".join(core[-2:]), " ".join(core[:2]),
-              tail[-1] if tail else ""]:
+    for q in [query, " ".join(core), " ".join([a] + rest[:2]), " ".join([a] + rest[:1]), a]:
         q = q.strip()
-        if q and q.lower() not in seen:
+        if q and q.lower() not in seen and (not a or a.lower() in q.lower()):
             seen.add(q.lower())
             out.append(q)
     return out
@@ -182,7 +201,9 @@ def _openverse(q, n):
 
 
 BLOCKED = re.compile(r"gettyimages|shutterstock|alamy|istockphoto|dreamstime|depositphotos|123rf|stock\.adobe|agefotostock|"
-                     r"pinterest|pinimg|facebook|fbcdn|instagram|tiktok|youtube|ytimg|wallpaper|lookaside", re.I)
+                     r"pinterest|pinimg|facebook|fbcdn|instagram|tiktok|youtube|ytimg|wallpaper|lookaside|"
+                     r"craiyon|lexica|nightcafe|openart|playground|civitai|midjourney|starryai|dreamstudio|leonardo\.ai|"
+                     r"pngtree|vecteezy|freepik|artstation|deviantart|inspiredpencil|clipart|cartoon", re.I)
 
 
 def _web(q, n):
@@ -236,7 +257,7 @@ def candidates(query, n=4, exclude=(), tier="licensed"):
         core = core_words(q)
         for src in (LICENSED if tier == "licensed" else [_web]):
             for c in src(q, n):
-                ok, hits = relevant(c.get("text") or c["title"], core)
+                ok, hits = relevant(c.get("text") or c["title"], core, must=anchor(query))
                 if ok and c["url"] not in urls:
                     urls.add(c["url"])
                     c["hits"] = hits  # keyword relevance only — "score" is reserved for the Art Director
@@ -495,11 +516,11 @@ def _archive_videos(q, n):
 BAD_VIDEO_TEXT = re.compile(r"\bcartoon|comic|animation|animated|illustration|ai generated|3d render\b", re.I)
 
 
-def _video_relevant(c, core, required_numbers=()):
+def _video_relevant(c, core, required_numbers=(), must=""):
     text = c.get("text") or c.get("title", "")
     if c.get("provider") == "pixabay-video" and BAD_VIDEO_TEXT.search(text):
         return False
-    ok, _ = relevant(text, core)
+    ok, _ = relevant(text, core, must=must)
     if not ok:
         return False
     low = text.lower()
@@ -585,7 +606,8 @@ def search_videos(query, out_dir, prefix, n=3, start=1, exclude=(), seconds=6.0)
     sources = (_pixabay_videos, _commons_videos, _nasa_videos, _archive_videos)
     query_core = core_words(query)
     required_numbers = tuple(w.lower() for w in query_core if re.search(r"\d", w))
-    queries = [q for q in relaxed(query) if len(core_words(q)) >= min(2, len(query_core))]
+    queries = relaxed(query)  # every version keeps the subject; a 1-word subject search ("axolotl") is the last try
+    must = anchor(query)
     if required_numbers:
         seen, queries = set(), []
         for q in (query, " ".join(query_core)):
@@ -609,7 +631,7 @@ def search_videos(query, out_dir, prefix, n=3, start=1, exclude=(), seconds=6.0)
                     continue
                 if c.get("bitrate") and c["bitrate"] < 120_000:
                     continue
-                if not _video_relevant(c, core, required_numbers):
+                if not _video_relevant(c, core, required_numbers, must=must):
                     continue
                 urls.add(c["url"])
                 dst = out_dir / f"{prefix}-video-{k}.mp4"

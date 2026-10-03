@@ -194,12 +194,13 @@ Writing rules (the validator enforces most of them):
   wording like "fast moving object" or "concept of…"; name the subject, its action, and the setting.
 - **MOTION — at least half of the scenes should MOVE** (research: real footage + a new visual every 2–3 s beats stills
   with a slow zoom). The factory makes them move in this order: stock footage → AI animation (max 3 per reel).
-  - Give **every real-world scene a `broll`** (2–5 word stock-footage search) whenever plausible footage exists
+  - Give **every real-world scene a `broll`** (2–5 word stock-footage search, **subject noun first** — "axolotl
+    swimming", "icicle underwater", never "swimming axolotl"; results must contain that subject) whenever plausible footage exists
     (nature, weather, cities, space, animals, food, sports, people doing everyday things — e.g. "rain falling on
     window", "emu bird running"). The Art Director uses the clip instead of the photo when it is just as relevant.
   - **1–3 forced full-screen VIDEO scenes**: `"layout": "video"` — best on the hook and the most visual beat. Give
     them `broll` + `motion` + `img`; if no good stock clip is found, the AI video model animates the approved image.
-- `motion` (optional, **max 4 scenes**; each AI clip takes ~2–3 min): a short image-to-video prompt describing
+- `motion` (optional, **max 4 scenes**; the factory animates up to 5 scenes per reel, ~3.5 min each): a short image-to-video prompt describing
   subtle, physically plausible motion of what is IN the image (blinking, steam rising, water rippling, slow camera
   push-in). No new objects, no fast action, no text. Put it on the hook + payoff first. Without one, the factory's
   vision model writes a motion prompt itself for AI-image scenes; real photos are only animated when you ask.

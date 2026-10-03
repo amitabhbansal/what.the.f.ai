@@ -696,8 +696,9 @@ def direct_scene(spec, i):
             judge()
             bv = _best(cands(slug, i), ("video",))
             bp = _best(cands(slug, i))
-            # a forced video scene takes any good clip; elsewhere footage must be about as relevant as the best still
-            need = agents.ACCEPT if is_video_scene(sc) else max(agents.ACCEPT, (bp["score"] if bp else 0) - 1.0)
+            # real motion is worth ~2 points over a still: any clip the Art Director accepts (≥7) wins unless a
+            # still is clearly better (forced video scenes take any accepted clip)
+            need = agents.ACCEPT if is_video_scene(sc) else max(agents.ACCEPT, (bp["score"] if bp else 0) - 2.0)
             video_id = bv["id"] if bv and bv["score"] >= need else None
     lst = cands(slug, i)
     b = _best(lst) if agent else None
@@ -768,8 +769,8 @@ def run_jobs():
     return True
 
 
-MOTION_SHARE = 0.5   # aim for at least half of the scenes to MOVE (stock footage or AI animation)
-LTX_BUDGET = 3       # max AI-animated clips per reel (~2-3 min each on this Mac)
+MOTION_SHARE = 0.75  # aim for ~3 in 4 scenes to MOVE (stock footage first, then AI animation)
+LTX_BUDGET = 5       # max AI-animated clips per reel (~3.5 min each on this Mac; we post 1 reel/day, so time is cheap)
 
 
 def _ltx(img, prompt, out):
@@ -815,9 +816,10 @@ def gen_motion(spec):
     target = max(1, -(-len(scenes) * MOTION_SHARE // 1))
     kind = lambda i: (ch.get("%02d" % i, {}).get("chosen") or "").split("-")[0]
     forced = [i for i in scenes if is_video_scene(spec["scenes"][i]) and i not in moving]
-    extra = [i for i in scenes if i not in moving and i not in forced and
-             (spec["scenes"][i].get("motion") or kind(i) == "ai")]
-    extra.sort(key=lambda i: (i != scenes[0], not spec["scenes"][i].get("motion")))
+    # AI images and scenes with a motion prompt first; then real photos with a camera-only move (the subject itself is
+    # never changed, and the Art Director rejects any warped clip)
+    extra = [i for i in scenes if i not in moving and i not in forced]
+    extra.sort(key=lambda i: (i != scenes[0], not spec["scenes"][i].get("motion"), kind(i) != "ai"))
     plan = forced + extra[:max(0, int(target) - len(moving) - len(forced))]
     plan = plan[:LTX_BUDGET]
     progress(slug, "clips", 0, len(plan), f"{len(moving)}/{len(scenes)} scenes move — animating {len(plan)} more")
@@ -828,6 +830,9 @@ def gen_motion(spec):
         if not img.exists():
             continue
         prompt = sc.get("motion")
+        if not prompt and kind(i) == "stock":
+            prompt = ("very slow cinematic camera push-in with subtle parallax; the subject and every object stay exactly "
+                      "as in the photo, no new elements, no morphing")
         if not prompt and agents.available():
             note(slug, f"🎥 scene {i + 1}: writing a motion prompt from the image")
             prompt = agents.motion_prompt(img, sc)
