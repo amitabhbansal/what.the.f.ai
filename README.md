@@ -131,7 +131,7 @@ Copilot Brain (hourly)  ──►  ideas  ──►  YOU approve  ──►  que
              ▼
   Scout: real photos + stock footage (Pixabay, Coverr, Wikimedia, NASA, Openverse, web)  ← runs in parallel
   Art Director (local vision AI): scores every photo / clip / AI image 0–10, retries weak scenes
-  FLUX: AI image only when no real photo fits
+  AI images (Z-Image Turbo + FLUX.2 Klein, one take each): only when no real photo fits
   Motion: ~half the scenes move — stock footage first, then LTX AI clips
   Quality gate: if visuals stay weak after every fallback, the reel is DROPPED (the Brain learns why)
   Kokoro voice · captions · brand · sound design · Instagram-ready render + clean cover + carousel twin
@@ -194,14 +194,14 @@ factory/state/pixabay.key     factory/state/instagram.json   output/            
 | A reel failed | Dashboard → *Failed* → **Retry** (the error is shown there) |
 | No real photos found | Add the Pixabay key (see above) |
 | Reels marked "dropped" | The quality gate found no good visuals even after every fallback — working as intended; the Brain avoids such topics next time |
-| Mac feels slow | Normal while FLUX / the video model / rendering run; they run one at a time. Pause from the dashboard |
+| Mac feels slow | Normal while the image / video models / rendering run; they run one at a time. Pause from the dashboard |
 | Factory stops overnight | Keep the Mac plugged in; System Settings → Battery → prevent sleeping when the display is off |
 
 ---
 
 ## 📜 Credits & licences
 Renderer and skills: [HyperFrames](https://github.com/heygen-com/hyperframes) (Apache-2.0, vendored in
-`vendor/agents-skills`). Models: FLUX.1 schnell (Apache-2.0), LTX-2.3 via
+`vendor/agents-skills`). Models: Z-Image Turbo and FLUX.2 Klein 4B via [mflux](https://github.com/filipstrand/mflux) (both Apache-2.0), LTX-2.3 via
 [ltx-2-mlx](https://github.com/dgrauet/ltx-2-mlx), Qwen3-VL via Ollama, Kokoro-82M voice. Stock media from
 Pixabay, Wikimedia Commons, NASA and Openverse under their free licences, credited in each reel's `.txt`.
 Music and sound effects: see `assets/music/SOURCES.md` and `assets/sfx/SOURCES.md`.

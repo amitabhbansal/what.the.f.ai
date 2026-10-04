@@ -49,8 +49,17 @@ OUT = ROOT / "output" / "factory"
 MUSIC = ROOT / "assets" / "music" / "norm"
 LTX = ROOT / ".tools" / "ltx-2-mlx" / ".venv" / "bin" / "ltx-2-mlx"
 LTX_MODEL = ROOT / ".models" / "ltx-2.3-q4"
-MFLUX = pathlib.Path.home() / ".venvs" / "mflux" / "bin" / "mflux-generate"
-FLUX_MODEL = ROOT / ".models" / "flux-schnell-4bit"
+MFLUX_BIN = pathlib.Path.home() / ".venvs" / "mflux" / "bin"  # mflux 0.21
+# Image models, picked by the Oct-2026 bake-off on our own scene prompts (bakeoff/): Z-Image Turbo is the most
+# photographic and follows prompts best; Klein 4B is ~4x faster and gives a genuinely different second take.
+# (FLUX.1 schnell lost: fake signatures in corners, glossy AI look, ~160 s/image, peaked at 16 GB.)
+IMAGE_MODELS = [  # (id, label, command) — one candidate each per prompt; the Art Director picks
+    ("zimg", "Z-Image Turbo", lambda: [str(MFLUX_BIN / "mflux-generate-z-image-turbo"),
+                                       "--model", str(ROOT / ".models" / "zimage-4bit"), "--steps", "9"]),
+    ("klein", "FLUX.2 Klein 4B", lambda: [str(MFLUX_BIN / "mflux-generate-flux2"), "--model",
+                                          str(ROOT / ".models" / "klein4b-q4"), "--base-model", "flux2-klein-4b",
+                                          "--steps", "4"]),
+]
 GENRES = json.loads((F / "brain" / "genres.json").read_text()) if (F / "brain" / "genres.json").exists() else []
 THEMES = {"pastel", "editorial", "warm", "dark"}
 VOICES = {"af_heart", "af_nova", "af_sky", "am_adam", "am_michael", "bf_emma", "bf_isabella", "bm_george"}
@@ -165,7 +174,7 @@ def visual_report(slug):
         i = int(key)
         lst = {x["id"]: x for x in cands(slug, i)}
         pick = lst.get(c.get("chosen")) or {}
-        prov = pick.get("provider") or ("flux-ai" if pick.get("kind") == "ai" else "?")
+        prov = pick.get("provider") or ("ai" if pick.get("kind") == "ai" else "?")
         providers[prov.split("/")[0]] = providers.get(prov.split("/")[0], 0) + 1
         g = gen_dir(slug)
         moving = (g / f"{key}.broll.mp4").exists() or (g / f"{key}.clip.mp4").exists()
@@ -542,28 +551,35 @@ def ensure_chosen(slug, i):
         use_still(slug, i, next((c for c in lst if c["id"] == ch), lst[0]))
 
 
-AI_VARIANTS = 2  # FLUX renders this many seeds per prompt in ONE run (model loads once); the Art Director picks
+AI_VARIANTS = len(IMAGE_MODELS)  # one take per image model; the Art Director picks
 
 
 def add_ai_candidate(slug, i, prompt, seed):
     cd = gen_dir(slug) / "cand"
     cd.mkdir(parents=True, exist_ok=True)
-    seeds = [seed + 1000 * k for k in range(AI_VARIANTS)]
-    base = cd / ("%02d-ai-run.png" % i)
     t = time.time()
-    note(slug, f"🎨 generating {len(seeds)} AI image variations for scene {i + 1} (FLUX)")
-    run_heavy([str(MFLUX), "--model", "schnell", "--path", str(FLUX_MODEL), "--steps", "4", "--seed", *map(str, seeds),
-               "--width", "640", "--height", "1136", "--low-ram", "--prompt", prompt, "--output", str(base)],
-              timeout=900 * len(seeds))
-    lst = [c for c in cands(slug, i) if c["id"] not in {f"ai-{s_}" for s_ in seeds}]
-    for s_ in seeds:  # mflux names multi-seed outputs <base>_seed_<n>.png (single seed: <base>.png)
-        made = next((f for f in (cd / f"{base.stem}_seed_{s_}.png", base) if f.exists()), None)
-        if made:
-            out = cd / ("%02d-ai-%d.png" % (i, s_))
-            made.replace(out)
-            lst.append(dict(id=f"ai-{s_}", kind="ai", file=out.name, prompt=prompt, seed=s_))
-    save_cands(slug, i, lst)
-    log(f"  AI image {slug}/{'%02d' % i}: {len(seeds)} variations in {time.time() - t:.0f}s")
+    note(slug, f"🎨 generating {len(IMAGE_MODELS)} AI image takes for scene {i + 1} ("
+               + " + ".join(m[1] for m in IMAGE_MODELS) + ")")
+    made_n = 0
+    for k, (mid, label, cmd) in enumerate(IMAGE_MODELS):
+        s_ = seed + 1000 * k
+        out = cd / ("%02d-ai-%d.png" % (i, s_))
+        out.unlink(missing_ok=True)
+        try:
+            run_heavy([*cmd(), "--seed", str(s_), "--width", "640", "--height", "1136", "--low-ram",
+                       "--prompt", prompt, "--output", str(out)], timeout=900)
+        except InterruptedError:
+            raise
+        except Exception as e:  # one model failing must not cost the scene its other AI take
+            log(f"  ⚠ {label} failed for {slug}/{'%02d' % i}: {str(e)[-300:]}")
+        lst = [c for c in cands(slug, i) if c["id"] != f"ai-{s_}"]
+        if out.exists():
+            made_n += 1
+            lst.append(dict(id=f"ai-{s_}", kind="ai", file=out.name, prompt=prompt, seed=s_, provider=f"ai/{mid}"))
+        save_cands(slug, i, lst)
+    if not made_n:
+        raise RuntimeError(f"no AI image model produced scene {i + 1}")
+    log(f"  AI image {slug}/{'%02d' % i}: {made_n} takes in {time.time() - t:.0f}s")
 
 
 def add_stock_candidates(slug, i, query, n=4, tier="licensed"):

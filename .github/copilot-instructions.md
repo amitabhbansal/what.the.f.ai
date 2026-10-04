@@ -1,7 +1,7 @@
 # what.the.f.ai — local content factory
 
-This folder runs an autonomous short-video factory (free, local stack: HyperFrames + Kokoro TTS + FLUX.1
-schnell images + LTX-2.3 motion clips, ideas/research by a scheduled Copilot agent). Install with `./setup.sh`
+This folder runs an autonomous short-video factory (free, local stack: HyperFrames + Kokoro TTS + Z-Image Turbo /
+FLUX.2 Klein images + LTX-2.3 motion clips, ideas/research by a scheduled Copilot agent). Install with `./setup.sh`
 (see README.md); `./setup.sh --check` shows what is missing.
 
 ## When the user says "set up the automations" (fresh machine)

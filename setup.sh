@@ -21,6 +21,7 @@ LTX_REPO="https://github.com/dgrauet/ltx-2-mlx.git"
 LTX_COMMIT="e42136350c43fc02fe3a6cc76ee66a33dd77e6f9"
 VLM="qwen3-vl:8b-instruct"
 MFLUX_VENV="$HOME/.venvs/mflux"
+MFLUX_VER="0.21.0"
 GEMMA_DIR="$HOME/.cache/huggingface/hub/models--mlx-community--gemma-3-12b-it-4bit"
 
 bold() { printf "\n\033[1m%s\033[0m\n" "$*"; }
@@ -40,9 +41,9 @@ check() {
   [ -x .venv/bin/python ] && .venv/bin/python -c "import kokoro_onnx, ddgs, PIL" 2>/dev/null && ok "python env (.venv)" || { miss "python env (.venv)"; all=1; }
   [ -d node_modules/hyperframes ] && ok "HyperFrames (node_modules)" || { miss "HyperFrames (npm install)"; all=1; }
   [ -f "$HOME/.agents/skills/faceless-explainer/SKILL.md" ] && ok "HyperFrames skills (~/.agents/skills)" || { miss "HyperFrames skills"; all=1; }
-  [ -x "$MFLUX_VENV/bin/mflux-generate" ] && ok "FLUX image generator (mflux)" || { miss "mflux"; all=1; }
-  [ -f .models/flux-schnell-4bit/transformer/config.json ] || ls .models/flux-schnell-4bit/transformer/*.safetensors >/dev/null 2>&1 \
-    && ok "FLUX model (.models/flux-schnell-4bit)" || { miss "FLUX model"; all=1; }
+  [ -x "$MFLUX_VENV/bin/mflux-generate-z-image-turbo" ] && ok "AI image generator (mflux $MFLUX_VER)" || { miss "mflux $MFLUX_VER"; all=1; }
+  ls .models/zimage-4bit/transformer/*.safetensors >/dev/null 2>&1 && ok "Z-Image Turbo model (.models/zimage-4bit)" || { miss "Z-Image Turbo model"; all=1; }
+  ls .models/klein4b-q4/transformer/*.safetensors >/dev/null 2>&1 && ok "FLUX.2 Klein 4B model (.models/klein4b-q4)" || { miss "FLUX.2 Klein 4B model"; all=1; }
   ollama_up && vlm_ok && ok "Art Director model ($VLM)" || { miss "Art Director model ($VLM) or Ollama not running"; all=1; }
   if [ -x .tools/ltx-2-mlx/.venv/bin/ltx-2-mlx ] && [ -f .models/ltx-2.3-q4/transformer-distilled-1.1.safetensors ] && ls "$GEMMA_DIR"/snapshots/*/config.json >/dev/null 2>&1; then
     ok "AI video model (LTX-2.3)"
@@ -94,13 +95,16 @@ npx --yes hyperframes browser ensure >/dev/null 2>&1 && ok "render browser ready
 ok "skills installed to ~/.agents/skills"
 
 # ── 4. image generator ───────────────────────────────────────────────────────
-bold "4/7  AI image generator (FLUX.1 schnell, 4-bit, ~9 GB)"
-[ -x "$MFLUX_VENV/bin/mflux-generate" ] || {
-  uv venv --quiet --python 3.12 "$MFLUX_VENV" && uv pip install --quiet --python "$MFLUX_VENV/bin/python" "mflux==0.9.6"
+bold "4/7  AI image generators (Z-Image Turbo 4-bit ~6 GB + FLUX.2 Klein 4B q4 ~5 GB)"
+"$MFLUX_VENV/bin/python" -c "import importlib.metadata as m, sys; sys.exit(m.version('mflux') != '$MFLUX_VER')" 2>/dev/null || {
+  { [ -x "$MFLUX_VENV/bin/python" ] || uv venv --quiet --python 3.12 "$MFLUX_VENV"; } \
+    && uv pip install --quiet --python "$MFLUX_VENV/bin/python" "mflux==$MFLUX_VER"
 } || die "mflux install failed"
-if ls .models/flux-schnell-4bit/transformer/*.safetensors >/dev/null 2>&1; then ok "FLUX model present"
-else hf download dhairyashil/FLUX.1-schnell-mflux-4bit --local-dir .models/flux-schnell-4bit || die "FLUX download failed (re-run to resume)"; fi
-ok "FLUX ready"
+if ls .models/zimage-4bit/transformer/*.safetensors >/dev/null 2>&1; then ok "Z-Image Turbo present"
+else hf download filipstrand/Z-Image-Turbo-mflux-4bit --local-dir .models/zimage-4bit || die "Z-Image download failed (re-run to resume)"; fi
+if ls .models/klein4b-q4/transformer/*.safetensors >/dev/null 2>&1; then ok "FLUX.2 Klein 4B present"
+else hf download mflux-community/flux2-klein-4b-mflux-q4 --local-dir .models/klein4b-q4 || die "Klein download failed (re-run to resume)"; fi
+ok "image generators ready"
 
 # ── 5. Art Director (vision model) ───────────────────────────────────────────
 bold "5/7  Art Director vision model ($VLM, ~6 GB)"

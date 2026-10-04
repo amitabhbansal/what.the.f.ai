@@ -82,7 +82,7 @@ voice: {spec['voice']}
 
 ## Assets
 
-- public/img/*.png — images for each scene (FLUX.1 schnell local, or CC0 real photos where noted).
+- public/img/*.png — images for each scene (local Z-Image Turbo / FLUX.2 Klein, or real photos where noted).
 - assets/music/bgm.mp3 — {spec['music']} (CC0, see assets/music/SOURCES.md).
 
 ## Notes

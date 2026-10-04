@@ -25,16 +25,11 @@ PROMPTS = [  # (slug, scene index) — varied: animals, macro, hands, science il
     ("why-spicy-food-makes-you-sweat", 2), ("great-wall-not-visible-from-space", 3), ("oldest-shark-alive-guess", 0),
     ("why-spicy-food-makes-you-sweat", 0), ("why-we-say-ok", 0)]
 
-IMAGE_MODELS = {
-    "flux1-schnell": lambda p, o: [str(factory.MFLUX), "--model", "schnell", "--path", str(factory.FLUX_MODEL),
-                                   "--steps", "4", "--seed", *SEEDS, "--width", W, "--height", H, "--prompt", p,
-                                   "--output", str(o)],
-    "z-image-turbo": lambda p, o: [str(pathlib.Path.home() / ".venvs/mflux21/bin/mflux-generate-z-image-turbo"),
-                                   "--model", str(MB / "zimage-4bit"), "--steps", "9", "--seed", *SEEDS,
+IMAGE_MODELS = {  # the image round is decided (Z-Image + Klein won, FLUX.1 deleted); kept for re-runs on new candidates
+    "z-image-turbo": lambda p, o: [*dict((m[0], m[2]) for m in factory.IMAGE_MODELS)["zimg"](), "--seed", *SEEDS,
                                    "--width", W, "--height", H, "--prompt", p, "--output", str(o)],
-    "flux2-klein-4b": lambda p, o: [str(pathlib.Path.home() / ".venvs/mflux21/bin/mflux-generate-flux2"),
-                                    "--model", str(MB / "klein4b-q4"), "--base-model", "flux2-klein-4b", "--steps", "4",
-                                    "--seed", *SEEDS, "--width", W, "--height", H, "--prompt", p, "--output", str(o)],
+    "flux2-klein-4b": lambda p, o: [*dict((m[0], m[2]) for m in factory.IMAGE_MODELS)["klein"](), "--seed", *SEEDS,
+                                    "--width", W, "--height", H, "--prompt", p, "--output", str(o)],
 }
 
 
@@ -117,31 +112,32 @@ def _judge_images(d, res):
 
 
 def sheets(res):
-    """One side-by-side sheet per prompt: rows = models, 2 seeds each."""
+    """One side-by-side sheet per prompt: models left to right, 2 seeds each, labelled with the judge score.
+    (PIL, not ffmpeg drawtext — Homebrew's ffmpeg ships without it.)"""
+    from PIL import Image, ImageDraw, ImageFont
     sd = OUT / "sheets"
     sd.mkdir(parents=True, exist_ok=True)
-    names = [n for n in IMAGE_MODELS if any(k.startswith(n + "/") and res[k].get("files") for k in res)]
+    names = list(dict.fromkeys(k.split("/")[0] for k in res if res[k].get("files")))  # incl. models since deleted
+    try:
+        font = ImageFont.truetype("/System/Library/Fonts/Helvetica.ttc", 22)
+    except OSError:
+        font = ImageFont.load_default()
+    tw, th = 320, 568
     for k in range(len(PROMPTS)):
         cells = []
         for n in names:
-            fs = (res.get(f"{n}/{k}") or {}).get("files") or []
-            cells += (fs + [None, None])[:2]
-        if not any(cells):
+            r = res.get(f"{n}/{k}") or {}
+            fs, sc = r.get("files") or [], r.get("scores") or []
+            cells += [(n, j, fs[j] if j < len(fs) else None, sc[j]["score"] if j < len(sc) else "-") for j in range(2)]
+        if not any(c[2] for c in cells):
             continue
-        inputs, filt = [], []
-        for j, f in enumerate(cells):
+        sheet = Image.new("RGB", (tw * len(cells), th + 40), "black")
+        dr = ImageDraw.Draw(sheet)
+        for x, (n, j, f, score) in enumerate(cells):
             if f:
-                inputs += ["-i", f]
-            else:
-                inputs += ["-f", "lavfi", "-i", "color=c=black:s=640x1136"]
-            n = names[j // 2]
-            filt.append(f"[{j}:v]scale=360:640,drawtext=text='{n} s{j % 2 + 1}':x=10:y=10:fontsize=22:fontcolor=white:"
-                        f"box=1:boxcolor=black@0.6[v{j}]")
-        grid = "".join(f"[v{j}]" for j in range(len(cells)))
-        layout = "|".join(f"{(j % 2) * 360}_{(j // 2) * 640}" for j in range(len(cells)))
-        subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex",
-                        ";".join(filt) + f";{grid}xstack=inputs={len(cells)}:layout={layout}[o]", "-map", "[o]",
-                        "-frames:v", "1", "-q:v", "3", str(sd / f"prompt-{k}.jpg")], check=False)
+                sheet.paste(Image.open(f).convert("RGB").resize((tw, th)), (x * tw, 40))
+            dr.text((x * tw + 6, 8), f"{n} s{j} j{score}", fill="white", font=font)
+        sheet.save(sd / f"prompt-{k}.jpg", quality=85)
 
 
 # ─────────────────────────── LTX ───────────────────────────
