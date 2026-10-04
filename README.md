@@ -77,6 +77,14 @@ Copilot creates two scheduled automations: **Content Factory Brain** (hourly, pr
    printf '%s' 'YOUR_KEY' > factory/state/pixabay.key
    ```
 
+### Coverr (more real stock footage, optional) — 2 minutes
+1. Sign up free at **https://coverr.co/developers** → **Get API Key** (instant, 50 searches/hour).
+2. Save it:
+   ```bash
+   printf '%s' 'YOUR_KEY' > factory/state/coverr.key
+   ```
+   Without it the factory simply skips Coverr. Coverr's AI-generated clips are filtered out.
+
 ### Instagram analytics (optional, read-only) — 10 minutes
 Lets the Strategist learn from real watch-time. The account must be a **Creator/Business** account.
 1. **developers.facebook.com** → log in → **My Apps → Create app** → use case **"Manage messaging & content on
@@ -121,7 +129,7 @@ Copilot Brain (hourly)  ──►  ideas  ──►  YOU approve  ──►  que
                                                             │
              ┌──────────── your Mac (all local, free) ──────┘
              ▼
-  Scout: real photos + stock footage (Pixabay, Wikimedia, NASA, Openverse, web)  ← runs in parallel
+  Scout: real photos + stock footage (Pixabay, Coverr, Wikimedia, NASA, Openverse, web)  ← runs in parallel
   Art Director (local vision AI): scores every photo / clip / AI image 0–10, retries weak scenes
   FLUX: AI image only when no real photo fits
   Motion: ~half the scenes move — stock footage first, then LTX AI clips

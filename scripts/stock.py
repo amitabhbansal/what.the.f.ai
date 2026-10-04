@@ -5,7 +5,8 @@ Sources, best first (all free to use in videos without attribution, except where
 - Pixabay  — huge, good library.           Needs a free key in factory/state/pixabay.key (pixabay.com/api/docs)
 - Wikimedia Commons — real/historic subjects (people, events, places, species); Public Domain & CC0 only.
 - Openverse — CC0 / public-domain pool (small, noisy — kept as the last resort).
-- Video b-roll: Pixabay first, then Wikimedia Commons, NASA, and Internet Archive public-domain/CC clips.
+- Video b-roll: Pixabay first, then Coverr (free key in factory/state/coverr.key, coverr.co/developers; AI clips skipped),
+  Wikimedia Commons, NASA, and Internet Archive public-domain/CC clips.
 
 Every result must mention the query's key words in its title/tags/description, otherwise it is dropped (this is
 what stops "emu running" from returning trains). Kept candidates are centre-cropped to 1024×1024 PNGs.
@@ -308,6 +309,39 @@ def _pixabay_videos(q, n):
     return out
 
 
+def _coverr_videos(q, n):
+    key = _key("coverr")
+    if not key:
+        return []
+    try:
+        d = _get_json(f"https://api.coverr.co/videos?query={urllib.parse.quote(q)}&page_size={max(6, n * 3)}&urls=true",
+                      headers={"Authorization": f"Bearer {key}"})
+    except Exception:
+        return []
+    out = []
+    for h in d.get("hits", []):
+        urls = h.get("urls") or {}
+        url = urls.get("mp4_download") or urls.get("mp4")
+        text = " ".join([h.get("title", ""), h.get("description", ""), " ".join(h.get("tags") or [])])
+        if not url or h.get("is_ai") or re.search(r"\bai[- ]generat|user-ai-generation", text + url, re.I):
+            continue
+        if (h.get("duration") or 0) < 4 or (h.get("max_height") or 0) < 720:
+            continue
+        out.append(dict(kind="video", provider="coverr-video", url=url, title=h.get("title", "")[:140], text=text,
+                        creator="Coverr", license="Coverr License (free, commercial use, no attribution required)",
+                        page=f"https://coverr.co/videos/{h.get('slug') or h.get('id', '')}", duration=h.get("duration"),
+                        ping=f"https://api.coverr.co/videos/{h.get('id')}/stats/downloads"))
+    return out
+
+
+def _coverr_ping(url):
+    try:
+        req = urllib.request.Request(url, method="PATCH", headers={"User-Agent": UA, "Authorization": f"Bearer {_key('coverr')}"})
+        urllib.request.urlopen(req, timeout=10).close()
+    except Exception:
+        pass
+
+
 def _best_commons_video(ii, vi):
     duration = vi.get("duration") or ii.get("duration") or 0
     choices = []
@@ -518,7 +552,7 @@ BAD_VIDEO_TEXT = re.compile(r"\bcartoon|comic|animation|animated|illustration|ai
 
 def _video_relevant(c, core, required_numbers=(), must=""):
     text = c.get("text") or c.get("title", "")
-    if c.get("provider") == "pixabay-video" and BAD_VIDEO_TEXT.search(text):
+    if c.get("provider") in ("pixabay-video", "coverr-video") and BAD_VIDEO_TEXT.search(text):
         return False
     ok, _ = relevant(text, core, must=must)
     if not ok:
@@ -603,7 +637,7 @@ def search_videos(query, out_dir, prefix, n=3, start=1, exclude=(), seconds=6.0)
     out_dir.mkdir(parents=True, exist_ok=True)
     urls = set(exclude)
     found, k = [], start
-    sources = (_pixabay_videos, _commons_videos, _nasa_videos, _archive_videos)
+    sources = (_pixabay_videos, _coverr_videos, _commons_videos, _nasa_videos, _archive_videos)
     query_core = core_words(query)
     required_numbers = tuple(w.lower() for w in query_core if re.search(r"\d", w))
     queries = relaxed(query)  # every version keeps the subject; a 1-word subject search ("axolotl") is the last try
@@ -637,6 +671,8 @@ def search_videos(query, out_dir, prefix, n=3, start=1, exclude=(), seconds=6.0)
                 dst = out_dir / f"{prefix}-video-{k}.mp4"
                 if _fetch_vertical_clip(c["url"], dst, seconds, c.get("duration"), c.get("start_at"),
                                         c.get("direct", False), c.get("size") or 220_000_000):
+                    if c.get("ping"):
+                        _coverr_ping(c.pop("ping"))
                     c.pop("text", None)
                     c.pop("direct", None)
                     c.pop("start_at", None)
