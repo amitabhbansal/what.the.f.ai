@@ -319,18 +319,29 @@ def _coverr_videos(q, n):
     except Exception:
         return []
     out = []
+    qwords = {w.lower() for w in core_words(q)}
+    people = re.compile(r"\b(man|woman|men|women|person|people|girl|boy|couple|child|kid)\b", re.I)
     for h in d.get("hits", []):
         urls = h.get("urls") or {}
         url = urls.get("mp4_download") or urls.get("mp4")
         text = " ".join([h.get("title", ""), h.get("description", ""), " ".join(h.get("tags") or [])])
-        if not url or h.get("is_ai") or re.search(r"\bai[- ]generat|user-ai-generation", text + url, re.I):
+        title = h.get("title", "")
+        if people.search(title) and not people.search(q):
             continue
-        if (h.get("duration") or 0) < 4 or (h.get("max_height") or 0) < 720:
+        if (not url or h.get("is_ai_generated") or h.get("is_ai") or h.get("is_premium")
+                or re.search(r"\bai[- ]generat|user-ai-generation", text + url, re.I)):
+            continue
+        try:
+            dur = float(h.get("duration") or 0)
+        except (TypeError, ValueError):
+            dur = 0.0
+        if dur < 4 or (h.get("max_height") or 0) < 720:
             continue
         out.append(dict(kind="video", provider="coverr-video", url=url, title=h.get("title", "")[:140], text=text,
                         creator="Coverr", license="Coverr License (free, commercial use, no attribution required)",
-                        page=f"https://coverr.co/videos/{h.get('slug') or h.get('id', '')}", duration=h.get("duration"),
+                        page=f"https://coverr.co/videos/{h.get('slug') or h.get('id', '')}", duration=dur,
                         ping=f"https://api.coverr.co/videos/{h.get('id')}/stats/downloads"))
+    out.sort(key=lambda c: -sum(w in c["title"].lower() for w in qwords))
     return out
 
 
