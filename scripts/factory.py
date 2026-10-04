@@ -788,13 +788,40 @@ LTX_SIZE = ("1120", "640")  # -H, -W: ~2× the pixels of 448×768 → visibly sh
 
 
 def _ltx(img, prompt, out):
-    run_heavy([str(LTX), "generate", "--distilled", "--low-ram", "--model", str(LTX_MODEL), "--image", str(img),
-               "-p", prompt, "-H", LTX_SIZE[0], "-W", LTX_SIZE[1], "-f", "73", "--frame-rate", "24", "--no-audio",
-               "-o", str(out)], env=dict(os.environ, HF_HUB_OFFLINE="1"), timeout=3600)
+    tmp = out.with_name(out.stem + ".part.mp4")  # rename only when complete: a stopped worker never leaves a stub
+    tmp.unlink(missing_ok=True)
+    try:
+        run_heavy([str(LTX), "generate", "--distilled", "--low-ram", "--model", str(LTX_MODEL), "--image", str(img),
+                   "-p", prompt, "-H", LTX_SIZE[0], "-W", LTX_SIZE[1], "-f", "73", "--frame-rate", "24", "--no-audio",
+                   "-o", str(tmp)], env=dict(os.environ, HF_HUB_OFFLINE="1"), timeout=3600)
+        if not _clip_ok(tmp):
+            raise RuntimeError("video model produced an unreadable clip")
+        tmp.replace(out)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _fresh(out, img):
-    return out.exists() and img.exists() and out.stat().st_mtime > img.stat().st_mtime
+    """A finished clip newer than its still. A broken/partial file (e.g. the worker was stopped mid-render) is deleted
+    so the clip is simply made again instead of crashing the build."""
+    if not (out.exists() and img.exists() and out.stat().st_mtime > img.stat().st_mtime):
+        return False
+    if _clip_ok(out):
+        return True
+    log(f"  ⚠ {out.parent.name}/{out.name} was broken (interrupted render?) — removed, will be remade")
+    out.unlink(missing_ok=True)
+    return False
+
+
+def _clip_ok(path):
+    try:
+        if path.stat().st_size < 20_000:
+            return False
+        r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+                           capture_output=True, text=True, timeout=20)
+        return float(r.stdout.strip()) > 0.5
+    except Exception:
+        return False
 
 
 def gen_motion(spec):
@@ -809,13 +836,24 @@ def gen_motion(spec):
     scenes = review_scenes(spec)
     moving = set()
     progress(slug, "video", 0, len(scenes), "placing stock footage")
+    used_urls = set()
     for k, i in enumerate(scenes):
         out = gen / ("%02d.broll.mp4" % i)
         vid = ch.get("%02d" % i, {}).get("video")
-        c = next((c for c in cands(slug, i) if c["id"] == vid), None) if vid else None
+        vids = [c for c in cands(slug, i) if c.get("kind") == "video"]
+        c = next((c for c in vids if c["id"] == vid), None) if vid else None
+        if c and c.get("url") in used_urls:  # same clip already used by an earlier scene → next-best unused one
+            alt = sorted((v for v in vids if v.get("url") not in used_urls and (v.get("score") or 0) >= agents.GOOD_ENOUGH
+                          and (gen / "cand" / v["file"]).exists()), key=lambda v: -(v.get("score") or 0))
+            log(f"  ♻ {slug}/{'%02d' % i}: footage {vid} already used in another scene — "
+                + (f"using {alt[0]['id']} instead" if alt else "no other good clip, using the still"))
+            c = alt[0] if alt else None
+            if not c:
+                out.unlink(missing_ok=True)
         if c:
+            used_urls.add(c.get("url"))
             shutil.copy(gen / "cand" / c["file"], out)
-            log(f"  🎞 {slug}/{'%02d' % i}: stock footage {vid}")
+            log(f"  🎞 {slug}/{'%02d' % i}: stock footage {c['id']}")
             moving.add(i)
         elif out.exists() and not is_video_scene(spec["scenes"][i]):
             out.unlink()  # footage chosen earlier but since replaced by a still

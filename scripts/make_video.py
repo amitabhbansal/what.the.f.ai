@@ -510,6 +510,15 @@ def localize_gsap(proj):
             f.write_text(cdn.sub("/vendor/gsap.min.js", s))
 
 
+def _duration(clip, proj):
+    """Clip length in seconds; 0 for an unreadable/partial file so the scene falls back to its still."""
+    try:
+        return float(run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(clip)], proj, check=False).stdout.strip())
+    except Exception:
+        print(f"warning: skipping unreadable clip {clip.name}")
+        return 0.0
+
+
 def build(spec, proj):
     fr = frames_of(spec)
     gen = ROOT / "assets" / "gen" / spec["slug"]
@@ -530,7 +539,7 @@ def build(spec, proj):
     for clip in sorted(gen.glob("[0-9][0-9].clip.mp4")):
         idx = int(clip.name[:2])
         target = durs0.get(idx + 1, 3.0) + 0.6
-        src_d = float(run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(clip)], proj).stdout.strip() or 0)
+        src_d = _duration(clip, proj)
         if src_d <= 0:
             continue
         f = max(1.0, target / src_d)
@@ -542,7 +551,7 @@ def build(spec, proj):
     for clip in sorted(gen.glob("[0-9][0-9].broll.mp4")):
         idx = int(clip.name[:2])
         target = durs0.get(idx + 1, 3.0) + 0.6
-        src_d = float(run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(clip)], proj).stdout.strip() or 0)
+        src_d = _duration(clip, proj)
         if src_d <= 0:
             continue
         f = max(1.0, target / src_d)
