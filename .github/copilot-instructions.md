@@ -63,6 +63,14 @@ photos, or approve. Motion clips + render happen only after "✅ All images good
   `factory/state/progress.json`.
 - Layout: "cinema" (`scripts/layout_cinema.py`) — full-screen media, Instagram-safe captions, SFX (riser, 5 rotating
   whooshes peaking on cuts, bass hit on the payoff scene, ping on the CTA) + IG master.
+- Voice: Kokoro speaks every line first, then `make_video.signature_voice` re-speaks all lines in the page's signature
+  voice (`assets/voice/signature.wav`, Chatterbox Turbo clone in `~/.venvs/mlx-audio`, `scripts/voice_clone.py`), checked
+  word-for-word by Whisper (≥0.85 match, one retry) — all-or-nothing, else Kokoro stays. Opt out per reel with spec
+  `"voice_engine": "kokoro"`. prep aborts if any narrated frame lost its voice line (the TTS engine can drop one silently).
+- Music: `factory.gen_music` composes an original instrumental score from the spec's `music` mood line with ACE-Step 1.5
+  (`.tools/acestep`, `scripts/ace_music.py`, ~2–3 min), cut to the narration length, dropout-checked and normalised to
+  -14 LUFS; cached in `assets/gen/<slug>/score.mp3`. On any failure the stock bed (`music_file`) stays. Opt out with spec
+  `"music_engine": "stock"`.
 - Instagram analytics (read-only): `.venv/bin/python scripts/insights.py setup <TOKEN>` once, then `factory.py insights`.
 - Deleting a reel's .mp4 from output/ (or 🗑 on the dashboard) removes all its working data within a minute
   (`factory.py cleanup` runs it now). The topic stays in history so it isn't repeated.
@@ -118,5 +126,6 @@ the newest files in `output/factory/<date>/` (each video has `.mp4`, `.txt` capt
 - `factory/queue/` — inbox → proposed → (user approves) → ready → producing → done; plus revise, declined,
   rejected (validator), failed (production).
 - `factory/state/` — `PAUSED` flag, `history.jsonl`, `feedback.jsonl` (user decisions), `events.log`, `qa-notes.md`.
-- `assets/music/norm/*.mp3` — CC0 music beds (sources in `assets/music/SOURCES.md`).
+- `assets/music/norm/*.mp3` — CC0 music beds, the fallback when no AI score (sources in `assets/music/SOURCES.md`).
+- `assets/voice/signature.*` — the page's signature narrator reference (don't change casually: it's the page's voice).
 - `output/factory/<date>/` — finished videos.

@@ -950,6 +950,60 @@ def enhance_clip(clip):
         tmp.unlink(missing_ok=True)
 
 
+ACE = ROOT / ".tools" / "acestep"
+
+
+def music_ready():
+    return (ACE / ".venv" / "bin" / "python").exists() and (ACE / "checkpoints" / "acestep-v15-turbo" / "model.safetensors").exists()
+
+
+def gen_music(spec):
+    """Score the reel with ACE-Step from its mood line (spec["music"]), cut to the narration's length. The track is
+    rejected (stock bed stays) if generation fails or it has a dropout; else it's matched to the stock library's
+    loudness so the bgm volume needs no change. Cached per reel in assets/gen/<slug>/score.mp3."""
+    slug = spec["slug"]
+    proj = ROOT / "projects" / slug
+    meta = proj / "audio_meta.json"
+    if spec.get("music_engine", "ai") != "ai" or not music_ready() or not meta.exists():
+        return False
+    secs = round(sum(v["duration_s"] for v in json.loads(meta.read_text())["voices"]) + 3, 1)
+    cache = gen_dir(slug) / "score.mp3"
+    if not (cache.exists() and float(_probe_dur(cache)) >= secs - 0.5):
+        progress(slug, "build", 0, 1, "🎵 composing an original score")
+        raw = gen_dir(slug) / "score.raw.wav"
+        raw.parent.mkdir(parents=True, exist_ok=True)
+        caption = (f"{spec.get('music', 'curious documentary underscore')}, instrumental background score under a "
+                   "narrated short documentary, steady and unobtrusive, no vocals")
+        t = time.time()
+        try:
+            run_heavy([str(ACE / ".venv" / "bin" / "python"), str(ROOT / "scripts" / "ace_music.py"), str(raw), caption,
+                       str(secs), str(sum(map(ord, slug)) % 100000)], timeout=900)
+            gaps = subprocess.run(["ffmpeg", "-nostats", "-i", str(raw), "-af", "silencedetect=n=-45dB:d=1.2", "-f", "null",
+                                   "-"], capture_output=True, text=True, timeout=120).stderr
+            ends = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", gaps)]
+            if any(e < secs - 3 for e in ends):
+                raise RuntimeError("score has a dropout")
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(raw), "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
+                            "-ar", "44100", "-b:a", "192k", str(cache)], check=True, timeout=300)
+        except InterruptedError:
+            raise
+        except Exception as e:
+            log(f"  ⚠ {slug}: AI score failed, keeping stock music ({str(e)[-160:]})")
+            cache.unlink(missing_ok=True)
+            return False
+        finally:
+            raw.unlink(missing_ok=True)
+        log(f"  🎵 {slug}: original score composed ({secs:.0f}s) in {time.time() - t:.0f}s")
+    shutil.copy(cache, proj / "assets" / "music" / "bgm.mp3")
+    return True
+
+
+def _probe_dur(path):
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+                       capture_output=True, text=True, timeout=20)
+    return r.stdout.strip() or 0
+
+
 def _fresh(out, img):
     """A finished clip newer than its still. A broken/partial file (e.g. the worker was stopped mid-render) is deleted
     so the clip is simply made again instead of crashing the build."""
@@ -1235,6 +1289,7 @@ def finish(spec_path):
     if not (ROOT / "projects" / slug / "audio_meta.json").exists():
         run_heavy(mv_cmd() + ["prep", str(sp)], timeout=900)
     gen_motion(spec)
+    gen_music(spec)
     progress(slug, "build", 0, 1, "assembling the composition")
     run_heavy(mv_cmd() + ["build", str(sp)], timeout=900)
     progress(slug, "render", 0, 1, "rendering frames + mixing sound")

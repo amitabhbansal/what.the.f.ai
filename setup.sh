@@ -21,6 +21,8 @@ LTX_REPO="https://github.com/dgrauet/ltx-2-mlx.git"
 LTX_COMMIT="b2b813df18a58dcd11c7d38df399cb92cdc7f395"
 VLM="qwen3-vl:8b-instruct"
 MFLUX_VENV="$HOME/.venvs/mflux"
+AUDIO_VENV="$HOME/.venvs/mlx-audio"
+ACE_REPO="https://github.com/ace-step/ACE-Step-1.5"; ACE_COMMIT="ca1e85fe9430179831e6bc6be790c332190a3866"
 MFLUX_VER="0.21.0"
 ESRGAN_ZIP="https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-macos.zip"
 RIFE_ZIP="https://github.com/nihui/rife-ncnn-vulkan/releases/download/20221029/rife-ncnn-vulkan-20221029-macos.zip"
@@ -53,6 +55,10 @@ check() {
   else
     miss "AI video model (optional — reels still work with stock footage + stills)"
   fi
+  [ -x "$AUDIO_VENV/bin/python" ] && "$AUDIO_VENV/bin/python" -c "import mlx_audio" 2>/dev/null && ok "signature voice (Chatterbox Turbo)" \
+    || miss "signature voice (optional — falls back to Kokoro; re-run ./setup.sh)"
+  [ -x .tools/acestep/.venv/bin/python ] && [ -f .tools/acestep/checkpoints/acestep-v15-turbo/model.safetensors ] && ok "AI composer (ACE-Step 1.5)" \
+    || miss "AI composer (optional — falls back to stock music; re-run ./setup.sh)"
   [ -s factory/state/pixabay.key ] && ok "Pixabay key (stock photos + footage)" || miss "Pixabay key (optional but strongly recommended — see README)"
   [ -f factory/state/instagram.json ] && ok "Instagram analytics connected" || miss "Instagram analytics (optional — see README)"
   return $all
@@ -63,13 +69,13 @@ if [ "$CHECK_ONLY" = 1 ]; then check; exit $?; fi
 [ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ] || die "This factory needs a Mac with Apple Silicon (M1–M5)."
 ram_gb=$(( $(sysctl -n hw.memsize) / 1073741824 ))
 free_gb=$(df -g "$ROOT" | awk 'NR==2{print $4}')
-need_gb=$([ "$VIDEO_MODEL" = 1 ] && echo 50 || echo 22)
+need_gb=$([ "$VIDEO_MODEL" = 1 ] && echo 57 || echo 29)
 bold "what.the.f.ai factory setup  (RAM ${ram_gb} GB · free disk ${free_gb} GB · needs ~${need_gb} GB)"
 [ "$ram_gb" -lt 16 ] && echo "  ⚠️  Less than 16 GB RAM: image/video generation will be slow; consider --no-video-model."
 [ "$free_gb" -lt "$need_gb" ] && die "Not enough free disk space (${free_gb} GB free, ~${need_gb} GB needed)."
 
 # ── 1. system tools ──────────────────────────────────────────────────────────
-bold "1/7  System tools (Homebrew: ffmpeg, node, uv, ollama)"
+bold "1/8  System tools (Homebrew: ffmpeg, node, uv, ollama)"
 if ! have brew; then
   die 'Homebrew is missing. Install it first (paste this in Terminal, then re-run ./setup.sh):
   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"'
@@ -83,13 +89,13 @@ fi
 ollama_up && ok "ollama running" || die "Ollama is installed but not running — open the Ollama app (or run: ollama serve) and re-run."
 
 # ── 2. python env ────────────────────────────────────────────────────────────
-bold "2/7  Python environment (.venv: voice, web search, images)"
+bold "2/8  Python environment (.venv: voice, web search, images)"
 [ -x .venv/bin/python ] || uv venv --quiet --python 3.13 .venv || die "could not create .venv"
 uv pip install --quiet --python .venv/bin/python -r requirements.txt || die "pip install failed"
 ok ".venv ready"
 
 # ── 3. HyperFrames (renderer) + skills ───────────────────────────────────────
-bold "3/7  HyperFrames renderer + skills"
+bold "3/8  HyperFrames renderer + skills"
 npm install --silent --no-fund --no-audit || die "npm install failed"
 mkdir -p "$HOME/.agents/skills"
 rsync -a --exclude LICENSE --exclude NOTICE.md --exclude .skill-lock.json vendor/agents-skills/ "$HOME/.agents/skills/"
@@ -98,7 +104,7 @@ npx --yes hyperframes browser ensure >/dev/null 2>&1 && ok "render browser ready
 ok "skills installed to ~/.agents/skills"
 
 # ── 4. image generator ───────────────────────────────────────────────────────
-bold "4/7  AI image generators (Z-Image Turbo 4-bit ~6 GB + FLUX.2 Klein 4B q4 ~5 GB)"
+bold "4/8  AI image generators (Z-Image Turbo 4-bit ~6 GB + FLUX.2 Klein 4B q4 ~5 GB)"
 "$MFLUX_VENV/bin/python" -c "import importlib.metadata as m, sys; sys.exit(m.version('mflux') != '$MFLUX_VER')" 2>/dev/null || {
   { [ -x "$MFLUX_VENV/bin/python" ] || uv venv --quiet --python 3.12 "$MFLUX_VENV"; } \
     && uv pip install --quiet --python "$MFLUX_VENV/bin/python" "mflux==$MFLUX_VER"
@@ -110,12 +116,12 @@ else hf download mflux-community/flux2-klein-4b-mflux-q4 --local-dir .models/kle
 ok "image generators ready"
 
 # ── 5. Art Director (vision model) ───────────────────────────────────────────
-bold "5/7  Art Director vision model ($VLM, ~6 GB)"
+bold "5/8  Art Director vision model ($VLM, ~6 GB)"
 vlm_ok || ollama pull "$VLM" || die "ollama pull failed (re-run to resume)"
 ok "Art Director ready"
 
 # ── 6. video model (optional) ────────────────────────────────────────────────
-bold "6/7  AI video model (LTX-2.5 q4 incl. its text encoder, ~28 GB — needs a Hugging Face token, see README)"
+bold "6/8  AI video model (LTX-2.5 q4 incl. its text encoder, ~28 GB — needs a Hugging Face token, see README)"
 if [ "$VIDEO_MODEL" = 1 ]; then
   if [ ! -d .tools/ltx-2-mlx/.git ]; then
     mkdir -p .tools && git clone --quiet "$LTX_REPO" .tools/ltx-2-mlx || die "git clone ltx-2-mlx failed"
@@ -144,8 +150,21 @@ else
   miss "skipped (--no-video-model)"
 fi
 
-# ── 7. warm-up + keys ────────────────────────────────────────────────────────
-bold "7/7  Voice warm-up + keys"
+# ── 7. signature voice + AI composer (optional, both fall back) ──────────────
+bold "7/8  Signature voice (Chatterbox Turbo ~1 GB) + AI composer (ACE-Step 1.5 ~6 GB)"
+{ [ -x "$AUDIO_VENV/bin/python" ] || uv venv --quiet --python 3.12 "$AUDIO_VENV"; } \
+  && uv pip install --quiet --python "$AUDIO_VENV/bin/python" "mlx-audio==0.5.7" \
+  && hf download mlx-community/chatterbox-turbo-8bit >/dev/null \
+  && ok "signature voice ready" || miss "signature voice install failed (reels fall back to Kokoro; re-run to retry)"
+if [ ! -d .tools/acestep/.git ]; then mkdir -p .tools && git clone --quiet "$ACE_REPO" .tools/acestep; fi
+if (cd .tools/acestep && git fetch --quiet origin && git checkout --quiet "$ACE_COMMIT" && uv sync --quiet --python 3.12) \
+   && { [ -f .tools/acestep/checkpoints/acestep-v15-turbo/model.safetensors ] || \
+        HF_HUB_DISABLE_XET=1 hf download ACE-Step/Ace-Step1.5 --local-dir .tools/acestep/checkpoints --exclude "acestep-5Hz-lm-*/*"; }; then
+  ok "AI composer ready"
+else miss "AI composer install failed (reels fall back to stock music; re-run to retry)"; fi
+
+# ── 8. warm-up + keys ────────────────────────────────────────────────────────
+bold "8/8  Voice warm-up + keys"
 mkdir -p factory/state
 HYPERFRAMES_PYTHON="$ROOT/.venv/bin/python" npx hyperframes tts "Setup check." --voice af_heart --output "$ROOT/factory/state/setup-check.wav" >/dev/null 2>&1 \
   && ok "voice (Kokoro) works" || miss "voice model will download on the first video"

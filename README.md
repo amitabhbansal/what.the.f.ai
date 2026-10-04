@@ -146,7 +146,8 @@ Copilot Brain (hourly)  ──►  ideas  ──►  YOU approve  ──►  que
   AI images (Z-Image Turbo + FLUX.2 Klein, one take each): only when no real photo fits
   Motion: ~half the scenes move — stock footage first, then LTX AI clips (smoothed with RIFE + sharpened with Real-ESRGAN)
   Quality gate: if visuals stay weak after every fallback, the reel is DROPPED (the Brain learns why)
-  Kokoro voice · captions · brand · sound design · Instagram-ready render + clean cover + carousel twin
+  Signature voice (one cloned narrator, Kokoro fallback) · original AI score (ACE-Step, stock fallback)
+  captions · brand · sound design · Instagram-ready render + clean cover + carousel twin
              ▼
   output/factory/<date>/<reel>.mp4 + .cover.jpg + .txt (caption, share line, hashtags, pinned comment, sources)
                          + <reel>.carousel/ (1080×1350 slides) + .carousel.txt
@@ -215,7 +216,9 @@ factory/state/coverr.key      output/            (finished reels, optional)
 ## 📜 Credits & licences
 Renderer and skills: [HyperFrames](https://github.com/heygen-com/hyperframes) (Apache-2.0, vendored in
 `vendor/agents-skills`). Models: Z-Image Turbo and FLUX.2 Klein 4B via [mflux](https://github.com/filipstrand/mflux) (both Apache-2.0), LTX-2.5 via
-[ltx-2-mlx](https://github.com/dgrauet/ltx-2-mlx), Qwen3-VL via Ollama, Kokoro-82M voice, AI clip clean-up with
+[ltx-2-mlx](https://github.com/dgrauet/ltx-2-mlx), Qwen3-VL via Ollama, Kokoro-82M voice, signature voice cloned with
+[Chatterbox Turbo](https://github.com/resemble-ai/chatterbox) (MIT) from a reference designed with Qwen3-TTS (Apache-2.0), original scores by
+[ACE-Step 1.5](https://github.com/ace-step/ACE-Step-1.5) (MIT), AI clip clean-up with
 [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (BSD-3) and [RIFE ncnn](https://github.com/nihui/rife-ncnn-vulkan) (MIT). Stock media from
 Pixabay, Wikimedia Commons, NASA and Openverse under their free licences, credited in each reel's `.txt`.
 Music and sound effects: see `assets/music/SOURCES.md` and `assets/sfx/SOURCES.md`.

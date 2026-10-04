@@ -53,6 +53,88 @@ def frames_of(spec):
 TRANSITION = {"pastel": "push-slide LEFT", "editorial": "blur-crossfade", "warm": "push-slide UP", "dark": "push-slide LEFT"}
 
 
+# ───────────────────────────── signature voice ─────────────────────────────
+SIGNATURE = ROOT / "assets" / "voice" / "signature.wav"
+MLX_PY = pathlib.Path.home() / ".venvs" / "mlx-audio" / "bin" / "python"
+
+
+def _norm(t):
+    return re.sub(r"[^a-z0-9]+", "", t.lower())
+
+
+def _transcribe(wav, proj):
+    """Whisper word timings for one line — same engine + model the media-use voice pipeline uses."""
+    td = proj / ".transcribe"
+    shutil.rmtree(td, ignore_errors=True)
+    r = run(["npx", "hyperframes", "transcribe", str(wav), "--model", "small.en", "--dir", str(td)], proj, check=False)
+    try:
+        words = json.loads((td / "transcript.json").read_text()) if r.returncode == 0 else []
+    except (OSError, ValueError):
+        words = []
+    shutil.rmtree(td, ignore_errors=True)
+    return [{"id": f"w{i}", "text": w["text"], "start": w["start"], "end": w["end"]} for i, w in enumerate(words)]
+
+
+def signature_voice(spec, proj, fr, meta):
+    """Re-voice every line with the page's one signature voice (cloned from assets/voice/signature.wav).
+    All-or-nothing: if any line can't be cloned cleanly (Whisper must hear the script), the Kokoro take stays."""
+    if spec.get("voice_engine", "signature") != "signature" or not (SIGNATURE.exists() and MLX_PY.exists()):
+        return False
+    import difflib
+    tmp = proj / ".sig"
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir()
+    lines = {f["n"]: f["vo"].strip() for f in fr if f.get("vo", "").strip()}
+    takes, todo = {}, dict(lines)
+    try:
+        for temp in (0.7, 0.5):  # one retry at a calmer temperature for lines Whisper didn't recognise
+            if not todo:
+                break
+            job = {"ref": str(SIGNATURE), "lines": [{"text": t, "out": str(tmp / f"raw{n:02d}.wav"), "temperature": temp}
+                                                     for n, t in todo.items()]}
+            (tmp / "job.json").write_text(json.dumps(job))
+            r = subprocess.run([str(MLX_PY), str(ROOT / "scripts" / "voice_clone.py"), str(tmp / "job.json")],
+                               cwd=ROOT, env=dict(ENV, HF_HUB_OFFLINE="1"), capture_output=True, text=True, timeout=900)
+            if r.returncode != 0:
+                print(f"  signature voice failed: {(r.stderr or r.stdout)[-300:]}")
+                return False
+            for n, text in list(todo.items()):
+                raw, wav = tmp / f"raw{n:02d}.wav", tmp / f"{n:02d}.wav"
+                # trim silence/breaths at both ends (keep a 0.08 s lead-in), match Kokoro's 24 kHz mono
+                run(["ffmpeg", "-v", "error", "-y", "-i", str(raw), "-af",
+                     "silenceremove=start_periods=1:start_threshold=-45dB,areverse,"
+                     "silenceremove=start_periods=1:start_threshold=-45dB,areverse,adelay=80,apad=pad_dur=0.05",
+                     "-ar", "24000", "-ac", "1", str(wav)], proj)
+                words = _transcribe(wav, proj)
+                heard = " ".join(w["text"] for w in words)
+                sim = difflib.SequenceMatcher(None, _norm(text), _norm(heard)).ratio()
+                if sim >= 0.85 and words:
+                    takes[n] = words
+                    del todo[n]
+                else:
+                    print(f"  line {n}: clone heard as “{heard[:80]}” ({sim:.2f}) — retrying")
+        if todo:
+            print(f"  signature voice: line(s) {sorted(todo)} unclear — keeping Kokoro for this reel")
+            return False
+        vdir = proj / "assets" / "voice"
+        by_frame = {int(v["frame"]): v for v in meta["voices"]}
+        for n, words in takes.items():
+            rel = f"assets/voice/{n:02d}.wav"
+            shutil.move(str(tmp / f"{n:02d}.wav"), vdir / f"{n:02d}.wav")
+            dur = float(run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
+                             str(vdir / f"{n:02d}.wav")], proj).stdout.strip())
+            v = by_frame.setdefault(n, {"frame": n})
+            v.update(path=rel, duration_s=round(dur, 3), words=words)
+        meta["voices"] = [by_frame[k] for k in sorted(by_frame)]
+        meta["voice_engine"] = "signature"
+        return True
+    except (subprocess.TimeoutExpired, OSError, ValueError, SystemExit) as e:
+        print(f"  signature voice failed: {e}")
+        return False
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 # ───────────────────────────── prep ─────────────────────────────
 def prep(spec, proj):
     if not (proj / "hyperframes.json").exists():
@@ -83,7 +165,7 @@ voice: {spec['voice']}
 ## Assets
 
 - public/img/*.png — images for each scene (local Z-Image Turbo / FLUX.2 Klein, or real photos where noted).
-- assets/music/bgm.mp3 — {spec['music']} (CC0, see assets/music/SOURCES.md).
+- assets/music/bgm.mp3 — {spec['music']} (original ACE-Step score when generated, else CC0 stock — see assets/music/SOURCES.md).
 
 ## Notes
 
@@ -144,6 +226,11 @@ keyMessage: {f['vo']}
     run(["node", str(FE / "audio.mjs"), "--script", "./SCRIPT.md", "--storyboard", "./STORYBOARD.md", "--hyperframes", ".",
          "--out", "./audio_meta.json", "--voice", spec["voice"], "--speed", str(spec["speed"])], proj)
     meta = json.loads((proj / "audio_meta.json").read_text())
+    if signature_voice(spec, proj, fr, meta):
+        print("✓ signature voice (cloned)")
+    lost = [f["n"] for f in fr if f.get("vo", "").strip() and not any(int(v["frame"]) == f["n"] for v in meta["voices"])]
+    if lost:  # the engine silently omits a line when one TTS call fails, which left a mute scene in a finished reel
+        sys.exit(f"✗ voice missing for frame(s) {lost} — re-run prep")
     # Breathing room: pad each line with silence (longer on the last frame / explicit pad_after)
     for v in meta["voices"]:
         f = fr[v["frame"] - 1]
