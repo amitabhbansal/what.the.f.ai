@@ -47,16 +47,39 @@ def unload():
         pass
 
 
-def _thumb_b64(path):
-    """Downscale to 512px JPEG for a fast, cheap look (works for images and for video files — first good frame)."""
+def _thumb_b64(path, strip=False):
+    """Downscale to a 384 px JPEG for a fast, cheap look. Videos: the frame at 1.5 s, or with strip=True three frames
+    (start, middle, end) side by side so the judge also sees clips that melt or fall apart later on."""
     with tempfile.TemporaryDirectory() as td:
         out = pathlib.Path(td) / "t.jpg"
         src = str(path)
-        args = ["ffmpeg", "-nostdin", "-v", "error", "-y"]
-        if str(path).endswith(".mp4"):
-            args += ["-ss", "1.5"]
-        args += ["-i", src, "-frames:v", "1", "-vf", "scale=384:-2", "-q:v", "4", str(out)]
-        subprocess.run(args, capture_output=True)
+        if src.endswith(".mp4") and strip:
+            try:
+                d = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", src],
+                                         capture_output=True, text=True).stdout.strip())
+            except ValueError:
+                d = 3.0
+            from PIL import Image
+            frames = []
+            for k, t in enumerate((0.1, 0.5, 0.92)):
+                f = pathlib.Path(td) / f"f{k}.png"
+                subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", f"{d * t:.2f}", "-i", src, "-frames:v", "1",
+                                "-vf", "scale=-2:384", str(f)], capture_output=True)
+                if f.exists():
+                    frames.append(Image.open(f).convert("RGB"))
+            if frames:
+                sheet = Image.new("RGB", (sum(i.width for i in frames) + 8 * (len(frames) - 1), 384), "white")
+                x = 0
+                for i in frames:
+                    sheet.paste(i, (x, 0))
+                    x += i.width + 8
+                sheet.save(out, quality=85)
+        else:
+            args = ["ffmpeg", "-nostdin", "-v", "error", "-y"]
+            if src.endswith(".mp4"):
+                args += ["-ss", "1.5"]
+            args += ["-i", src, "-frames:v", "1", "-vf", "scale=384:-2", "-q:v", "4", str(out)]
+            subprocess.run(args, capture_output=True)
         return base64.b64encode(out.read_bytes()).decode() if out.exists() else None
 
 
@@ -70,14 +93,18 @@ JUDGE_SCHEMA = {"type": "object", "properties": {
     "required": ["subject_shown", "matches_line", "visual_quality", "has_overlay_text_or_watermark", "distorted_or_wrong_anatomy", "reason"]}
 
 
+VIDEO_GLITCH = """ — in ANY of the 3 frames,
+  including the subject dissolving, exploding into particles or morphing by the end"""
+
+
 def judge(path, scene, title, kind="image"):
     """Score 0–10: does this image/clip clearly show what the voiceover says, and is it clean and good-looking?"""
-    img = _thumb_b64(path)
+    img = _thumb_b64(path, strip=kind == "video")
     if not img:
         return {"score": 0, "reason": "could not read file"}  # unreadable file = genuinely unusable
     intent = scene.get("stock") or scene.get("broll") or ""
     prompt = f"""You are the art director of a short educational video called "{title}".
-For ONE scene we need a {"video clip (this is a frame from it)" if kind == "video" else "picture"} that a viewer instantly connects to the narration.
+For ONE scene we need a {"video clip (you see 3 frames of it side by side: start, middle, end)" if kind == "video" else "picture"} that a viewer instantly connects to the narration.
 
 On-screen headline: "{scene.get('text', '')}"
 Narration for this scene: "{scene.get('vo', '')}"
@@ -93,7 +120,7 @@ Look at the image carefully. First say in a few words what it actually shows (su
 - has_overlay_text_or_watermark: true ONLY for text ADDED ON TOP of the picture: captions, meme text, watermarks,
   stock-site or TV logos, collage labels. Text that is physically part of the scene (street signs, painted markings,
   labels on real objects, museum plaques) is NOT overlay text → false.
-- distorted_or_wrong_anatomy: true for AI glitches (melted faces, extra limbs, warped objects) or nonsense objects.
+- distorted_or_wrong_anatomy: true for AI glitches (melted faces, extra limbs, warped objects) or nonsense objects{VIDEO_GLITCH if kind == "video" else ""}.
 Give a short reason (max 15 words). Reply as JSON."""
     r, err = None, ""
     for timeout in (420, 300):  # first call may include loading the model
@@ -147,6 +174,41 @@ Reply as JSON."""
         return None
 
 
+INTACT_SCHEMA = {"type": "object", "properties": {
+    "first_shows": {"type": "string"}, "last_shows": {"type": "string"},
+    "same_subject_intact": {"type": "boolean"}, "reason": {"type": "string"}},
+    "required": ["first_shows", "last_shows", "same_subject_intact", "reason"]}
+
+
+def clip_intact(path):
+    """Is an AI clip's LAST frame still the same, intact subject as its first? (LTX sometimes dissolves the subject
+    into particles or morphs it by the end; the main judge, scoring content, misses that.) Unsure → ok."""
+    with tempfile.TemporaryDirectory() as td:
+        try:
+            d = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+                                     capture_output=True, text=True).stdout.strip())
+            from PIL import Image
+            ims = []
+            for k, t in enumerate((0.05, 0.95)):
+                f = pathlib.Path(td) / f"{k}.png"
+                subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", f"{d * t:.2f}", "-i", str(path), "-frames:v", "1",
+                                "-vf", "scale=-2:448", str(f)], capture_output=True)
+                ims.append(Image.open(f).convert("RGB"))
+            sheet = Image.new("RGB", (ims[0].width + ims[1].width + 10, 448), "white")
+            sheet.paste(ims[0], (0, 0))
+            sheet.paste(ims[1], (ims[0].width + 10, 0))
+            sheet.save(pathlib.Path(td) / "s.jpg", quality=85)
+            img = base64.b64encode((pathlib.Path(td) / "s.jpg").read_bytes()).decode()
+            r = json.loads(_chat("""These are the FIRST (left) and LAST (right) frame of a 3-second AI-animated clip made from a photo.
+Describe what each shows. Then: is the last frame still the same subject and scene as the first, intact and
+photographically plausible? A camera move, zoom or small natural motion is fine (true). The subject dissolving into
+particles/sparks, melting, morphing into something else, or the scene becoming abstract noise is NOT fine (false). JSON.""",
+                                 img, INTACT_SCHEMA, timeout=300))
+            return {"ok": bool(r["same_subject_intact"]), "reason": r["last_shows"][:80]}
+        except Exception as e:
+            return {"ok": True, "reason": f"not checked ({str(e)[:60]})"}
+
+
 MOTION_SCHEMA = {"type": "object", "properties": {"motion": {"type": "string"}}, "required": ["motion"]}
 
 
@@ -160,7 +222,7 @@ Narration over it: "{scene.get('vo', '')}"
 Write ONE motion prompt (max 25 words) describing subtle, physically plausible motion of what is ALREADY visible
 (e.g. water ripples, steam rises, leaves sway, the animal blinks and turns its head slightly, clouds drift, light flickers)
 plus one gentle camera move (slow push-in, slow pan or slight orbit). No new objects or people, no text, no fast action,
-no transformations. Reply as JSON."""
+no transformations, no sparkles, particles, glitter or twinkling (the video model turns those into explosions). Reply as JSON."""
     try:
         m = json.loads(_chat(prompt, img, MOTION_SCHEMA, timeout=300))["motion"].strip()
         return m[:220] or None

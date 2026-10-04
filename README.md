@@ -41,7 +41,10 @@ gh repo clone amitabhbansal/what.the.f.ai ~/what.the.f.ai
 cd ~/what.the.f.ai
 ```
 
-**3. Install everything** (tools, AI models, voice, renderer — safe to re-run if your Wi-Fi drops):
+**3. Give it your Hugging Face token** (the AI video model, LTX-2.5, is free but gated) — see
+[Hugging Face](#hugging-face-ai-video-model--3-minutes). Skip if you'll use `--no-video-model`.
+
+**4. Install everything** (tools, AI models, voice, renderer — safe to re-run if your Wi-Fi drops):
 ```bash
 ./setup.sh
 ```
@@ -50,13 +53,13 @@ cd ~/what.the.f.ai
 - Short on disk or RAM? Use `./setup.sh --no-video-model` (reels then use stock footage + photos only).
 - Check what's installed any time: `./setup.sh --check`
 
-**4. Start the factory:**
+**5. Start the factory:**
 ```bash
 .venv/bin/python scripts/factory.py resume
 ```
 Open the dashboard: **http://127.0.0.1:8765**
 
-**5. Turn on the brain** (the agents that write ideas):
+**6. Turn on the brain** (the agents that write ideas):
 Open the `~/what.the.f.ai` folder in **VS Code**, open **Copilot Chat** and type:
 > set up the automations
 
@@ -75,6 +78,15 @@ Copilot creates two scheduled automations: **Content Factory Brain** (hourly, pr
 3. Paste it when `./setup.sh` asks, or save it yourself:
    ```bash
    printf '%s' 'YOUR_KEY' > factory/state/pixabay.key
+   ```
+
+### Hugging Face (AI video model) — 3 minutes
+1. Create a free account at **https://huggingface.co** and open **https://huggingface.co/dgrauet/ltx-2.5-mlx-q4**
+   → click **Agree and access repository** (accepts the LTX-2.5 licence; approval is instant).
+2. **https://huggingface.co/settings/tokens** → **Create new token** → type **Read** → **Create** → copy it (`hf_…`).
+3. Save it (it stays on your Mac, never in git):
+   ```bash
+   printf '%s' 'hf_YOUR_TOKEN' > factory/state/hf.token && chmod 600 factory/state/hf.token
    ```
 
 ### Coverr (more real stock footage, optional) — 2 minutes
@@ -175,10 +187,11 @@ Copilot Strategist (daily) reads Instagram analytics → steers the next ideas
 ## 🧳 Moving from your old Mac (optional)
 
 Fresh installs start with an empty history. To keep it (so old topics aren't repeated and analytics continue),
-copy these from the old Mac's project folder to the new one **before** step 4:
+copy these from the old Mac's project folder to the new one **before** step 5:
 ```
 factory/state/history.jsonl   factory/state/feedback.jsonl   factory/state/insights.json
-factory/state/pixabay.key     factory/state/instagram.json   output/            (finished reels, optional)
+factory/state/pixabay.key     factory/state/instagram.json   factory/state/hf.token
+factory/state/coverr.key      output/            (finished reels, optional)
 ```
 
 ---
@@ -201,7 +214,7 @@ factory/state/pixabay.key     factory/state/instagram.json   output/            
 
 ## 📜 Credits & licences
 Renderer and skills: [HyperFrames](https://github.com/heygen-com/hyperframes) (Apache-2.0, vendored in
-`vendor/agents-skills`). Models: Z-Image Turbo and FLUX.2 Klein 4B via [mflux](https://github.com/filipstrand/mflux) (both Apache-2.0), LTX-2.3 via
+`vendor/agents-skills`). Models: Z-Image Turbo and FLUX.2 Klein 4B via [mflux](https://github.com/filipstrand/mflux) (both Apache-2.0), LTX-2.5 via
 [ltx-2-mlx](https://github.com/dgrauet/ltx-2-mlx), Qwen3-VL via Ollama, Kokoro-82M voice. Stock media from
 Pixabay, Wikimedia Commons, NASA and Openverse under their free licences, credited in each reel's `.txt`.
 Music and sound effects: see `assets/music/SOURCES.md` and `assets/sfx/SOURCES.md`.

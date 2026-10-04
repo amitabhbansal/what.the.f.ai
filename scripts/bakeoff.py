@@ -1,7 +1,7 @@
 """Model bake-off: test candidate upgrades on OUR content before switching (results in bakeoff/, not committed).
 
   python scripts/bakeoff.py images   # FLUX.1 schnell vs Z-Image Turbo vs FLUX.2 Klein 4B on 8 past prompts
-  python scripts/bakeoff.py ltx      # LTX-2.3 (production) vs LTX-2.5 on 3 past scene images
+  python scripts/bakeoff.py ltx      # production LTX vs a challenger (LTX_VARIANTS) on 3 past scene images
   python scripts/bakeoff.py judge    # qwen3-vl:8b vs qwen3.5:9b on right-vs-wrong scene pairs
   python scripts/bakeoff.py voice    # same script: Kokoro vs newer TTS → listen and pick
   python scripts/bakeoff.py report   # print the summary table
@@ -142,7 +142,8 @@ def sheets(res):
 
 # ─────────────────────────── LTX ───────────────────────────
 LTX_TEST = [("dog-head-tilt-memory", 3), ("frog-freezes-solid-winter", 0), ("great-wall-not-visible-from-space", 3)]
-LTX_NEW = ROOT / ".tools" / "ltx-2-mlx-new" / ".venv" / "bin" / "ltx-2-mlx"
+# production model vs a challenger: install the challenger's ltx-2-mlx checkout/model, then add it here
+LTX_VARIANTS = {"ltx-2.5-q4": (factory.LTX, factory.LTX_MODEL)}
 
 
 def ltx():
@@ -150,8 +151,7 @@ def ltx():
     d = load()
     res = d.setdefault("ltx", {})
     env = dict(os.environ, HF_HUB_OFFLINE="1")
-    variants = {"ltx-2.3-q4": (factory.LTX, factory.LTX_MODEL), "ltx-2.5-q4": (LTX_NEW, ROOT / ".models" / "ltx-2.5-q4")}
-    for name, (exe, model) in variants.items():
+    for name, (exe, model) in LTX_VARIANTS.items():
         for k, (slug, i) in enumerate(LTX_TEST):
             key = f"{name}/{k}"
             o = OUT / "ltx" / name / f"{k}.mp4"
@@ -185,14 +185,29 @@ def ltx():
     agents.unload()
     sd = OUT / "sheets"
     sd.mkdir(parents=True, exist_ok=True)
+    from PIL import Image, ImageDraw, ImageFont  # labels via PIL: Homebrew's ffmpeg has no drawtext
+    try:
+        font = ImageFont.truetype("/System/Library/Fonts/Helvetica.ttc", 28)
+    except OSError:
+        font = ImageFont.load_default()
+    labels = {}
+    names = list(LTX_VARIANTS)[:2]
+    for name in names:
+        lab = Image.new("RGBA", (150, 44), (0, 0, 0, 160))
+        ImageDraw.Draw(lab).text((10, 6), name, fill="white", font=font)
+        labels[name] = sd / f"label-{name}.png"
+        lab.save(labels[name])
     for k in range(len(LTX_TEST)):  # side-by-side comparison video
-        a, b = OUT / "ltx" / "ltx-2.3-q4" / f"{k}.mp4", OUT / "ltx" / "ltx-2.5-q4" / f"{k}.mp4"
+        if len(names) < 2:
+            break
+        a, b = OUT / "ltx" / names[0] / f"{k}.mp4", OUT / "ltx" / names[1] / f"{k}.mp4"
         if a.exists() and b.exists():
-            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(a), "-i", str(b), "-filter_complex",
-                            "[0:v]scale=540:960,drawtext=text='LTX-2.3':x=10:y=10:fontsize=28:fontcolor=white:box=1:boxcolor=black@0.6[a];"
-                            "[1:v]scale=540:960,drawtext=text='LTX-2.5':x=10:y=10:fontsize=28:fontcolor=white:box=1:boxcolor=black@0.6[b];"
-                            "[a][b]hstack[o]", "-map", "[o]", "-c:v", "libx264", "-crf", "20", str(sd / f"ltx-{k}.mp4")],
-                           check=False)
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(a), "-i", str(b), "-i", str(labels[names[0]]),
+                            "-i", str(labels[names[1]]), "-filter_complex",
+                            "[0:v]scale=540:960[a0];[a0][2:v]overlay=10:10[a];"
+                            "[1:v]scale=540:960[b0];[b0][3:v]overlay=10:10[b];"
+                            "[a][b]hstack=shortest=1[o]", "-map", "[o]", "-c:v", "libx264", "-crf", "20",
+                            str(sd / f"ltx-{k}.mp4")], check=False)
 
 
 # ─────────────────────────── judge ───────────────────────────

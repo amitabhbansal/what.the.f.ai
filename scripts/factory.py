@@ -26,7 +26,7 @@ State (factory/state/): PAUSED, worker.pid, dashboard.pid, history.jsonl, feedba
 Heavy work runs strictly one-at-a-time (FLUX, LTX, render) so a 16 GB Mac stays alive; light work
 (voiceover for the next video) runs alongside it.
 """
-import json, os, re, signal, shutil, subprocess, sys, time, datetime, pathlib, threading
+import io, json, os, re, signal, shutil, subprocess, sys, time, datetime, pathlib, threading
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -48,7 +48,7 @@ MAX_PENDING = 6
 OUT = ROOT / "output" / "factory"
 MUSIC = ROOT / "assets" / "music" / "norm"
 LTX = ROOT / ".tools" / "ltx-2-mlx" / ".venv" / "bin" / "ltx-2-mlx"
-LTX_MODEL = ROOT / ".models" / "ltx-2.3-q4"
+LTX_MODEL = ROOT / ".models" / "ltx-2.5-q4"  # LTX-2.5 (gated on HF; bundles its own Gemma-4 text encoder)
 MFLUX_BIN = pathlib.Path.home() / ".venvs" / "mflux" / "bin"  # mflux 0.21
 # Image models, picked by the Oct-2026 bake-off on our own scene prompts (bakeoff/): Z-Image Turbo is the most
 # photographic and follows prompts best; Klein 4B is ~4x faster and gives a genuinely different second take.
@@ -517,7 +517,17 @@ def review_scenes(spec):
 
 def cands(slug, i):
     f = gen_dir(slug) / "cand" / ("%02d.json" % i)
-    return json.loads(f.read_text()) if f.exists() else []
+    lst = json.loads(f.read_text()) if f.exists() else []
+    return [c for c in lst if not _blocked(c)]
+
+
+def _blocked(c):
+    """Web images from a blocked source (paid stock, AI-art sites, scrapers…). Re-checked on every read, so images
+    cached before a site was added to stock.BLOCKED can never be picked, judged or rendered."""
+    if not str(c.get("provider", "")).startswith("web/"):
+        return False
+    import stock
+    return bool(stock.BLOCKED.search(c.get("url") or "") or stock.BLOCKED.search(c.get("page") or ""))
 
 
 def save_cands(slug, i, lst):
@@ -549,6 +559,41 @@ def ensure_chosen(slug, i):
     if not out.exists() and lst:
         ch = choices(slug).get("%02d" % i, {}).get("chosen")
         use_still(slug, i, next((c for c in lst if c["id"] == ch), lst[0]))
+
+
+def _chosen_blocked(slug, i):
+    """True if the scene's picked still or clip comes from a now-blocked source (see _blocked)."""
+    f = gen_dir(slug) / "cand" / ("%02d.json" % i)
+    if not f.exists():
+        return False
+    c = choices(slug).get("%02d" % i, {})
+    raw = {x["id"]: x for x in json.loads(f.read_text())}
+    return any(_blocked(raw.get(k) or {}) for k in (c.get("chosen"), c.get("video")) if k)
+
+
+def redo_scene(spec, i, why):
+    """Throw away one scene's pick and run it through Scout + Art Director again from scratch (keeps only
+    candidates that are allowed and still on disk — delivered reels have their spare files trimmed)."""
+    slug, key, g = spec["slug"], "%02d" % i, gen_dir(spec["slug"])
+    log(f"  ♻ {slug}/{key}: re-picking the visual — {why}")
+    f = g / "cand" / f"{key}.json"
+    raw = json.loads(f.read_text()) if f.exists() else []
+    save_cands(slug, i, [c for c in raw if not _blocked(c) and (g / "cand" / c.get("file", "")).exists()])
+    for ext in (".png", ".clip.mp4", ".broll.mp4"):
+        (g / f"{key}{ext}").unlink(missing_ok=True)
+    ch = choices(slug)
+    ch.pop(key, None)
+    _save_choices(slug, ch)
+    cid, score, vid = direct_scene(spec, i)
+    if not cid:
+        raise RuntimeError(f"scene {i + 1}: no allowed visual found after re-picking ({why})")
+    import agents
+    ch = choices(slug)
+    ch[key] = {"chosen": cid, "approved": score is None or score >= agents.GOOD_ENOUGH, "by": "agent", "score": score,
+               "video": vid}
+    _save_choices(slug, ch)
+    use_still(slug, i, next(c for c in cands(slug, i) if c["id"] == cid))
+    log(f"  🤖 {slug}/{key}: re-picked {cid} ({score}/10)" + (f" + b-roll {vid}" if vid else ""))
 
 
 AI_VARIANTS = len(IMAGE_MODELS)  # one take per image model; the Art Director picks
@@ -617,6 +662,25 @@ def is_video_scene(sc):
     return sc.get("layout") == "video"
 
 
+def _too_dark(path):
+    """True for footage that is basically black (e.g. night-Earth clips the 384 px judge thumbnail still scores well):
+    in 3 frames (20/50/80 %) under 2 % of pixels are visibly lit."""
+    from PIL import Image
+    try:
+        d = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+                                 capture_output=True, text=True).stdout.strip() or 0)
+    except ValueError:
+        return False
+    lit = []
+    for k in (0.2, 0.5, 0.8):
+        r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{d * k:.2f}", "-i", str(path), "-frames:v", "1", "-vf",
+                            "scale=160:-1", "-f", "image2pipe", "-vcodec", "png", "-"], capture_output=True)
+        if r.stdout:
+            h = Image.open(io.BytesIO(r.stdout)).convert("L").histogram()
+            lit.append(sum(h[40:]) / max(1, sum(h)))
+    return bool(lit) and max(lit) < 0.02
+
+
 def _score_new(spec, i):
     """Art Director: score every candidate of scene i that hasn't been judged yet."""
     import agents
@@ -636,6 +700,11 @@ def _score_new(spec, i):
             raise InterruptedError
         path = gen_dir(spec["slug"]) / "cand" / c["file"]
         note(spec["slug"], f"🧐 scene {i + 1}: Art Director judging {c['kind']} {c['id']}")
+        if c["kind"] == "video" and _too_dark(path):
+            c.update(score=1, reason="clip is nearly black")
+            c.pop("judge_errors", None)
+            changed = True
+            continue
         v = agents.judge(path, spec["scenes"][i], spec["title"], kind="video" if c["kind"] == "video" else "image")
         if v.get("score") is None:
             c["judge_errors"] = c.get("judge_errors", 0) + 1
@@ -874,9 +943,18 @@ def gen_motion(spec):
             c = alt[0] if alt else None
             if not c:
                 out.unlink(missing_ok=True)
+        if c and not (gen / "cand" / c["file"]).exists() and not out.exists():
+            log(f"  ⚠ {slug}/{'%02d' % i}: footage {c['id']} file is gone — using the still")
+            c = None
+        if c and _too_dark(gen / "cand" / c["file"] if (gen / "cand" / c["file"]).exists() else out):
+            log(f"  🌑 {slug}/{'%02d' % i}: footage {c['id']} is nearly black — using the still")
+            out.unlink(missing_ok=True)
+            c = None
         if c:
             used_urls.add(c.get("url"))
-            shutil.copy(gen / "cand" / c["file"], out)
+            if (gen / "cand" / c["file"]).exists():
+                shutil.copy(gen / "cand" / c["file"], out)
+            # else: a delivered reel being re-finished — spare files were trimmed but NN.broll.mp4 is that same clip
             log(f"  🎞 {slug}/{'%02d' % i}: stock footage {c['id']}")
             moving.add(i)
         elif out.exists() and not is_video_scene(spec["scenes"][i]):
@@ -922,6 +1000,9 @@ def gen_motion(spec):
             out.unlink(missing_ok=True)
             continue
         verdict = agents.judge(out, sc, spec["title"], kind="video") if agents.available() else {"score": None}
+        intact = agents.clip_intact(out) if agents.available() else {"ok": True}
+        if not intact["ok"]:  # e.g. the subject dissolves into sparks by the last frame
+            verdict = {"score": 2, "reason": f"falls apart by the end: {intact.get('reason', '')}"}
         if verdict.get("score") is not None and verdict["score"] < agents.GOOD_ENOUGH:
             log(f"  AI clip {slug}/{'%02d' % i} rejected ({verdict['score']}/10: {verdict.get('reason', '')}) — still used")
             out.unlink(missing_ok=True)
@@ -933,9 +1014,8 @@ def gen_motion(spec):
 
 
 def ltx_ready():
-    gemma = pathlib.Path.home() / ".cache" / "huggingface" / "hub" / "models--mlx-community--gemma-3-12b-it-4bit"
-    return (LTX.exists() and (LTX_MODEL / "transformer-distilled-1.1.safetensors").exists()
-            and any(gemma.glob("snapshots/*/config.json")) and not any(gemma.glob("blobs/*.incomplete")))
+    return LTX.exists() and all((LTX_MODEL / f).exists() for f in
+                                ("transformer-distilled.safetensors", "text_encoder.safetensors", "connector.safetensors"))
 
 
 def mv_cmd():
@@ -1086,6 +1166,8 @@ def finish(spec_path):
     slug = spec["slug"]
     sp = ROOT / "specs" / f"{slug}.json"
     for i in review_scenes(spec):
+        if _chosen_blocked(slug, i):  # e.g. a paid/watermarked web image cached before its site was blocked
+            redo_scene(spec, i, "its image came from a blocked source")
         ensure_chosen(slug, i)
     spec["image_credits"] = credits(spec)
     spec.setdefault("episode", 1 + sum(1 for h in history() if h.get("genre")))
@@ -1117,9 +1199,16 @@ def finish(spec_path):
     sel = "+".join(f"eq(n\\,{int(d * 30 * k)})" for k in (0.05, 0.2, 0.35, 0.5, 0.65, 0.8, 0.97))
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(day / f"{slug}.mp4"), "-vf", f"select='{sel}',scale=200:-1,tile=7x1",
                     "-frames:v", "1", str(contact)])
-    with HIST.open("a") as fh:
-        fh.write(json.dumps({"slug": slug, "title": spec["title"], "genre": spec["genre"], "date": f"{datetime.date.today()}",
-                             "file": str((day / f"{slug}.mp4").relative_to(ROOT)), "seconds": round(d, 1)}) + "\n")
+    rows = [l for l in (HIST.read_text().splitlines() if HIST.exists() else [])
+            if l.strip() and json.loads(l).get("slug") != slug]  # a re-render replaces the earlier delivery
+    rows.append(json.dumps({"slug": slug, "title": spec["title"], "genre": spec["genre"], "date": f"{datetime.date.today()}",
+                            "file": str((day / f"{slug}.mp4").relative_to(ROOT)), "seconds": round(d, 1)}))
+    tmp = HIST.with_suffix(".tmp")
+    tmp.write_text("\n".join(rows) + "\n")
+    tmp.replace(HIST)
+    for old in OUT.glob(f"*/{slug}.*"):  # same slug delivered on an earlier day (history already points at the new one)
+        if old.parent != day:
+            shutil.rmtree(old) if old.is_dir() else old.unlink()
     progress_done(slug, "done", seconds=round(d, 1), mb=round((day / f"{slug}.mp4").stat().st_size / 1e6, 1), qa=qa)
     log(f"✓ done {slug} → {day / (slug + '.mp4')} ({d:.1f}s) · trimmed {trim_done(slug) / 1e6:.0f} MB of working files")
 

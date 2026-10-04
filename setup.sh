@@ -18,11 +18,10 @@ for a in "$@"; do
 done
 
 LTX_REPO="https://github.com/dgrauet/ltx-2-mlx.git"
-LTX_COMMIT="e42136350c43fc02fe3a6cc76ee66a33dd77e6f9"
+LTX_COMMIT="b2b813df18a58dcd11c7d38df399cb92cdc7f395"
 VLM="qwen3-vl:8b-instruct"
 MFLUX_VENV="$HOME/.venvs/mflux"
 MFLUX_VER="0.21.0"
-GEMMA_DIR="$HOME/.cache/huggingface/hub/models--mlx-community--gemma-3-12b-it-4bit"
 
 bold() { printf "\n\033[1m%s\033[0m\n" "$*"; }
 ok()   { printf "  \033[32m✓\033[0m %s\n" "$*"; }
@@ -45,8 +44,8 @@ check() {
   ls .models/zimage-4bit/transformer/*.safetensors >/dev/null 2>&1 && ok "Z-Image Turbo model (.models/zimage-4bit)" || { miss "Z-Image Turbo model"; all=1; }
   ls .models/klein4b-q4/transformer/*.safetensors >/dev/null 2>&1 && ok "FLUX.2 Klein 4B model (.models/klein4b-q4)" || { miss "FLUX.2 Klein 4B model"; all=1; }
   ollama_up && vlm_ok && ok "Art Director model ($VLM)" || { miss "Art Director model ($VLM) or Ollama not running"; all=1; }
-  if [ -x .tools/ltx-2-mlx/.venv/bin/ltx-2-mlx ] && [ -f .models/ltx-2.3-q4/transformer-distilled-1.1.safetensors ] && ls "$GEMMA_DIR"/snapshots/*/config.json >/dev/null 2>&1; then
-    ok "AI video model (LTX-2.3)"
+  if [ -x .tools/ltx-2-mlx/.venv/bin/ltx-2-mlx ] && [ -f .models/ltx-2.5-q4/transformer-distilled.safetensors ] && [ -f .models/ltx-2.5-q4/text_encoder.safetensors ]; then
+    ok "AI video model (LTX-2.5)"
   else
     miss "AI video model (optional — reels still work with stock footage + stills)"
   fi
@@ -112,19 +111,18 @@ vlm_ok || ollama pull "$VLM" || die "ollama pull failed (re-run to resume)"
 ok "Art Director ready"
 
 # ── 6. video model (optional) ────────────────────────────────────────────────
-bold "6/7  AI video model (LTX-2.3 q4 + Gemma text encoder, ~27 GB)"
+bold "6/7  AI video model (LTX-2.5 q4 incl. its text encoder, ~28 GB — needs a Hugging Face token, see README)"
 if [ "$VIDEO_MODEL" = 1 ]; then
   if [ ! -d .tools/ltx-2-mlx/.git ]; then
     mkdir -p .tools && git clone --quiet "$LTX_REPO" .tools/ltx-2-mlx || die "git clone ltx-2-mlx failed"
   fi
   (cd .tools/ltx-2-mlx && git fetch --quiet origin && git checkout --quiet "$LTX_COMMIT" && uv sync --quiet --python 3.11 --all-packages) \
     || die "ltx-2-mlx install failed"
-  [ -f .models/ltx-2.3-q4/transformer-distilled-1.1.safetensors ] || hf download dgrauet/ltx-2.3-mlx-q4 \
-      --local-dir .models/ltx-2.3-q4 --include "*.json" "LICENSE" "transformer-distilled-1.1.safetensors" \
-      "connector.safetensors" "vae_decoder.safetensors" "vae_encoder.safetensors" "audio_vae.safetensors" \
-      "vocoder.safetensors" "spatial_upscaler_x2_v1_1.safetensors" || die "LTX download failed (re-run to resume)"
-  ls "$GEMMA_DIR"/snapshots/*/config.json >/dev/null 2>&1 || hf download mlx-community/gemma-3-12b-it-4bit \
-      || die "Gemma download failed (re-run to resume)"
+  [ -s factory/state/hf.token ] && export HF_TOKEN="$(cat factory/state/hf.token)"
+  [ -n "${HF_TOKEN:-}" ] || die "LTX-2.5 is gated: save your Hugging Face token in factory/state/hf.token (see README), or re-run with --no-video-model"
+  [ -f .models/ltx-2.5-q4/transformer-distilled.safetensors ] && [ -f .models/ltx-2.5-q4/text_encoder.safetensors ] || \
+    HF_HUB_DISABLE_XET=1 hf download dgrauet/ltx-2.5-mlx-q4 --local-dir .models/ltx-2.5-q4 \
+      --exclude "transformer-dev.safetensors" "*lora*" || die "LTX-2.5 download failed (accepted the model terms on huggingface.co? re-run to resume)"
   ok "video model ready"
 else
   miss "skipped (--no-video-model)"
