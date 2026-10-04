@@ -52,15 +52,17 @@ photos, or approve. Motion clips + render happen only after "✅ All images good
 ## Agents, video scenes, analytics, cleanup
 
 - Image review is done by a local Art Director agent (`scripts/agents.py`, Ollama qwen3-vl) — it scores every
-  candidate image / stock photo / stock video, a Fixer retries weak scenes, and only uncertain scenes reach the
+  candidate image / stock photo / stock video (any watermark/overlay text = hard reject), a Fixer retries weak scenes, and only uncertain scenes reach the
   user. Toggle with the dashboard header button or `.venv/bin/python scripts/factory.py set image_review auto|manual`.
 - Motion: ~half of every reel's scenes move — Pixabay stock footage first (any real scene, when the Art Director
   rates it as relevant as the photo), then up to 3 LTX AI clips (hook first; motion prompts written by the vision
-  model; distorted clips are rejected; up to 4 HQ 640×1088 AI clips, ~7.5 min each). Every finished reel gets a
+  model; distorted clips are rejected; up to 4 HQ 640×1088 AI clips, ~7.5 min each; every accepted clip is then
+  RIFE-doubled to 48 fps + Real-ESRGAN animevideov3 ×2 sharpened, ~1 min, `factory.enhance_clip`). Every finished reel gets a
   final QA (black/frozen frames, silences, -14 LUFS loudness, length + the Art Director's look) shown on its
   Ready-to-post card and in runs.jsonl. Quality > speed: 30–60 min per reel is expected. Live per-reel progress:
   `factory/state/progress.json`.
-- Layout: "cinema" (`scripts/layout_cinema.py`) — full-screen media, Instagram-safe captions, SFX + IG master.
+- Layout: "cinema" (`scripts/layout_cinema.py`) — full-screen media, Instagram-safe captions, SFX (riser, 5 rotating
+  whooshes peaking on cuts, bass hit on the payoff scene, ping on the CTA) + IG master.
 - Instagram analytics (read-only): `.venv/bin/python scripts/insights.py setup <TOKEN>` once, then `factory.py insights`.
 - Deleting a reel's .mp4 from output/ (or 🗑 on the dashboard) removes all its working data within a minute
   (`factory.py cleanup` runs it now). The topic stays in history so it isn't repeated.

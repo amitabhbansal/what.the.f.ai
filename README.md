@@ -144,7 +144,7 @@ Copilot Brain (hourly)  ──►  ideas  ──►  YOU approve  ──►  que
   Scout: real photos + stock footage (Pixabay, Coverr, Wikimedia, NASA, Openverse, web)  ← runs in parallel
   Art Director (local vision AI): scores every photo / clip / AI image 0–10, retries weak scenes
   AI images (Z-Image Turbo + FLUX.2 Klein, one take each): only when no real photo fits
-  Motion: ~half the scenes move — stock footage first, then LTX AI clips
+  Motion: ~half the scenes move — stock footage first, then LTX AI clips (smoothed with RIFE + sharpened with Real-ESRGAN)
   Quality gate: if visuals stay weak after every fallback, the reel is DROPPED (the Brain learns why)
   Kokoro voice · captions · brand · sound design · Instagram-ready render + clean cover + carousel twin
              ▼
@@ -215,6 +215,7 @@ factory/state/coverr.key      output/            (finished reels, optional)
 ## 📜 Credits & licences
 Renderer and skills: [HyperFrames](https://github.com/heygen-com/hyperframes) (Apache-2.0, vendored in
 `vendor/agents-skills`). Models: Z-Image Turbo and FLUX.2 Klein 4B via [mflux](https://github.com/filipstrand/mflux) (both Apache-2.0), LTX-2.5 via
-[ltx-2-mlx](https://github.com/dgrauet/ltx-2-mlx), Qwen3-VL via Ollama, Kokoro-82M voice. Stock media from
+[ltx-2-mlx](https://github.com/dgrauet/ltx-2-mlx), Qwen3-VL via Ollama, Kokoro-82M voice, AI clip clean-up with
+[Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (BSD-3) and [RIFE ncnn](https://github.com/nihui/rife-ncnn-vulkan) (MIT). Stock media from
 Pixabay, Wikimedia Commons, NASA and Openverse under their free licences, credited in each reel's `.txt`.
 Music and sound effects: see `assets/music/SOURCES.md` and `assets/sfx/SOURCES.md`.

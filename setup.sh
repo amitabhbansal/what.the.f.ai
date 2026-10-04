@@ -22,6 +22,8 @@ LTX_COMMIT="b2b813df18a58dcd11c7d38df399cb92cdc7f395"
 VLM="qwen3-vl:8b-instruct"
 MFLUX_VENV="$HOME/.venvs/mflux"
 MFLUX_VER="0.21.0"
+ESRGAN_ZIP="https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-macos.zip"
+RIFE_ZIP="https://github.com/nihui/rife-ncnn-vulkan/releases/download/20221029/rife-ncnn-vulkan-20221029-macos.zip"
 
 bold() { printf "\n\033[1m%s\033[0m\n" "$*"; }
 ok()   { printf "  \033[32m✓\033[0m %s\n" "$*"; }
@@ -46,6 +48,8 @@ check() {
   ollama_up && vlm_ok && ok "Art Director model ($VLM)" || { miss "Art Director model ($VLM) or Ollama not running"; all=1; }
   if [ -x .tools/ltx-2-mlx/.venv/bin/ltx-2-mlx ] && [ -f .models/ltx-2.5-q4/transformer-distilled.safetensors ] && [ -f .models/ltx-2.5-q4/text_encoder.safetensors ]; then
     ok "AI video model (LTX-2.5)"
+    [ -x .tools/realesrgan/realesrgan-ncnn-vulkan ] && [ -d .tools/rife/rife-v4.6 ] && ok "clip sharpener + smoother (Real-ESRGAN, RIFE)" \
+      || miss "clip sharpener + smoother (optional — re-run ./setup.sh)"
   else
     miss "AI video model (optional — reels still work with stock footage + stills)"
   fi
@@ -124,6 +128,18 @@ if [ "$VIDEO_MODEL" = 1 ]; then
     HF_HUB_DISABLE_XET=1 hf download dgrauet/ltx-2.5-mlx-q4 --local-dir .models/ltx-2.5-q4 \
       --exclude "transformer-dev.safetensors" "*lora*" || die "LTX-2.5 download failed (accepted the model terms on huggingface.co? re-run to resume)"
   ok "video model ready"
+  if [ -x .tools/realesrgan/realesrgan-ncnn-vulkan ] && [ -d .tools/rife/rife-v4.6 ]; then ok "clip sharpener + smoother present"
+  else
+    tmp="$(mktemp -d)"
+    curl -fsSL -o "$tmp/esr.zip" "$ESRGAN_ZIP" && curl -fsSL -o "$tmp/rife.zip" "$RIFE_ZIP" || die "Real-ESRGAN / RIFE download failed (re-run)"
+    rm -rf .tools/realesrgan .tools/rife && mkdir -p .tools/realesrgan .tools/rife
+    unzip -q "$tmp/esr.zip" -d .tools/realesrgan && rm -rf .tools/realesrgan/*.jpg .tools/realesrgan/*.png .tools/realesrgan/*.mp4
+    unzip -q "$tmp/rife.zip" -d "$tmp/r" && cp -R "$tmp"/r/*/rife-ncnn-vulkan "$tmp"/r/*/rife-v4.6 .tools/rife/
+    chmod +x .tools/realesrgan/realesrgan-ncnn-vulkan .tools/rife/rife-ncnn-vulkan
+    xattr -dr com.apple.quarantine .tools/realesrgan .tools/rife 2>/dev/null || true
+    rm -rf "$tmp"
+    ok "clip sharpener (Real-ESRGAN) + smoother (RIFE) installed"
+  fi
 else
   miss "skipped (--no-video-model)"
 fi

@@ -3,3 +3,4 @@
 - whoosh3.wav — "Whoosh #1" by Kinoton, freesound.org (preview 427/427823_2247456), CC0 1.0
 - riser.wav — "Energy Riser" by magnuswaker, freesound.org (preview 522/522095_11537497), CC0 1.0
 - pop.wav — "Pop Click" by GameAudio, freesound.org (preview 220/220175_4100837), CC0 1.0
+- impact1.wav, whoosh4.wav, whoosh5.wav, ping.wav — Pixabay sound effects (impact-bass-1, whoosh, 1.4–3.8 s of whoosh-cinematic, ping) bundled with the HyperFrames media-use skill, Pixabay Content License (commercial use, no attribution required)

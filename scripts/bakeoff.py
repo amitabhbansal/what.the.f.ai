@@ -3,6 +3,7 @@
   python scripts/bakeoff.py images   # FLUX.1 schnell vs Z-Image Turbo vs FLUX.2 Klein 4B on 8 past prompts
   python scripts/bakeoff.py ltx      # production LTX vs a challenger (LTX_VARIANTS) on 3 past scene images
   python scripts/bakeoff.py judge    # qwen3-vl:8b vs qwen3.5:9b on right-vs-wrong scene pairs
+  python scripts/bakeoff.py judge_wm # does the judge SEE watermarks? clean vs stamped stills, 384 vs 768 px
   python scripts/bakeoff.py voice    # same script: Kokoro vs newer TTS → listen and pick
   python scripts/bakeoff.py report   # print the summary table
 
@@ -254,6 +255,78 @@ def judge(models=("qwen3-vl:8b-instruct", "qwen3.5:9b"), n=24):
         print(m, {k: v for k, v in res[m].items() if k != "rows"}, flush=True)
 
 
+# ─────────────────────────── judge: watermarks + glitches ───────────────────────────
+def _stamp(src, dst, style):
+    """Fake the watermarks that slip through in practice: a faint diagonal stock-site mark, or a small corner credit."""
+    from PIL import Image, ImageDraw, ImageFont
+    im = Image.open(src).convert("RGBA")
+    W_, H_ = im.size
+    layer = Image.new("RGBA", im.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    try:
+        font = ImageFont.truetype("/System/Library/Fonts/Helvetica.ttc", W_ // (9 if style == "diagonal" else 28))
+    except OSError:
+        font = ImageFont.load_default()
+    if style == "diagonal":
+        for k in range(-1, 3):
+            d.text((W_ * 0.05, H_ * (0.15 + 0.3 * k)), "shutterstock", font=font, fill=(255, 255, 255, 85))
+        layer = layer.rotate(25, center=(W_ / 2, H_ / 2))
+    else:
+        d.text((W_ * 0.04, H_ * 0.95), "© Getty Images / iStock", font=font, fill=(255, 255, 255, 170))
+    Image.alpha_composite(im, layer).convert("RGB").save(dst)
+
+
+def judge_wm(models=("qwen3-vl:8b-instruct", "qwen3.5:9b"), sizes=(384, 768), n=10):
+    """The judge's real weakness: does it SEE watermarks? Clean chosen stills vs the same stills with a faint diagonal
+    stock mark or a small corner credit. Also re-checks the known melting LTX clip if it is still around."""
+    wd = OUT / "judge_wm"
+    wd.mkdir(parents=True, exist_ok=True)
+    pool = []
+    for sp_path in sorted((ROOT / "specs").glob("*.json")):
+        sp = json.loads(sp_path.read_text())
+        for i, sc in enumerate(sp["scenes"]):
+            img = factory.gen_dir(sp["slug"]) / ("%02d.png" % i)
+            if img.exists() and (sc.get("vo") or sc.get("text")):
+                pool.append((sp, sc, img))
+    random.Random(3).shuffle(pool)
+    cases = []
+    for k, (sp, sc, img) in enumerate(pool[:n]):
+        style = "diagonal" if k % 2 else "corner"
+        marked = wd / f"{sp['slug'][:30]}-{img.stem}-{style}.png"
+        if not marked.exists():
+            _stamp(img, marked, style)
+        cases += [(img, sc, sp["title"], "clean"), (marked, sc, sp["title"], style)]
+    d = load()
+    res = d.setdefault("judge_wm", {})
+    for m in models:
+        for px in sizes:
+            key = f"{m}@{px}"
+            if key in res:
+                continue
+            agents.THUMB, rows, t = px, [], time.time()
+            with factory.heavy_lock(pausable=False):
+                for path, sc, title, kind in cases:
+                    v = judge_with(m, path, sc, title)
+                    det = v.get("detail") or {}
+                    rows.append({"file": path.name, "kind": kind, "score": v.get("score"),
+                                 "flagged": det.get("has_overlay_text_or_watermark")})
+                agents.MODEL, old = m, agents.MODEL
+                agents.unload()
+                agents.MODEL = old
+            agents.THUMB = 384
+            marked = [r for r in rows if r["kind"] != "clean"]
+            clean = [r for r in rows if r["kind"] == "clean"]
+            res[key] = {"secs_per_call": round((time.time() - t) / len(rows), 1),
+                        "caught_diagonal": sum(bool(r["flagged"]) for r in marked if r["kind"] == "diagonal"),
+                        "caught_corner": sum(bool(r["flagged"]) for r in marked if r["kind"] == "corner"),
+                        "marked_total": len(marked),
+                        "marked_passed": sum((r["score"] or 0) >= agents.GOOD_ENOUGH for r in marked),
+                        "clean_false_alarm": sum(bool(r["flagged"]) for r in clean),
+                        "clean_avg": round(sum(r["score"] or 0 for r in clean) / max(1, len(clean)), 2), "rows": rows}
+            save(d)
+            print(key, {k: v for k, v in res[key].items() if k != "rows"}, flush=True)
+
+
 # ─────────────────────────── voice ───────────────────────────
 VOICE_TEXT = ("This frog freezes solid every winter. Its heart stops. It stops breathing. "
               "And in spring? It just... thaws out and hops away.")
@@ -305,9 +378,11 @@ def report():
         print("LTX     ", key, {k: r.get(k) for k in ("secs", "peak_gb", "score", "reason", "error")})
     for m, r in d.get("judge", {}).items():
         print("JUDGE   ", m, {k: v for k, v in r.items() if k != "rows"})
+    for m, r in d.get("judge_wm", {}).items():
+        print("WATERMK ", m, {k: v for k, v in r.items() if k != "rows"})
 
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "report"
-    {"images": lambda: images(sys.argv[2:] or None), "ltx": ltx, "judge": judge, "voice": voice,
+    {"images": lambda: images(sys.argv[2:] or None), "ltx": ltx, "judge": judge, "judge_wm": judge_wm, "voice": voice,
      "report": report}[cmd]()

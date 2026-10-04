@@ -47,8 +47,11 @@ def unload():
         pass
 
 
+THUMB = 384  # px the judge sees (long side for stills, height for video strips)
+
+
 def _thumb_b64(path, strip=False):
-    """Downscale to a 384 px JPEG for a fast, cheap look. Videos: the frame at 1.5 s, or with strip=True three frames
+    """Downscale to a THUMB-px JPEG for a fast, cheap look. Videos: the frame at 1.5 s, or with strip=True three frames
     (start, middle, end) side by side so the judge also sees clips that melt or fall apart later on."""
     with tempfile.TemporaryDirectory() as td:
         out = pathlib.Path(td) / "t.jpg"
@@ -64,11 +67,11 @@ def _thumb_b64(path, strip=False):
             for k, t in enumerate((0.1, 0.5, 0.92)):
                 f = pathlib.Path(td) / f"f{k}.png"
                 subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", f"{d * t:.2f}", "-i", src, "-frames:v", "1",
-                                "-vf", "scale=-2:384", str(f)], capture_output=True)
+                                "-vf", f"scale=-2:{THUMB}", str(f)], capture_output=True)
                 if f.exists():
                     frames.append(Image.open(f).convert("RGB"))
             if frames:
-                sheet = Image.new("RGB", (sum(i.width for i in frames) + 8 * (len(frames) - 1), 384), "white")
+                sheet = Image.new("RGB", (sum(i.width for i in frames) + 8 * (len(frames) - 1), THUMB), "white")
                 x = 0
                 for i in frames:
                     sheet.paste(i, (x, 0))
@@ -78,7 +81,7 @@ def _thumb_b64(path, strip=False):
             args = ["ffmpeg", "-nostdin", "-v", "error", "-y"]
             if src.endswith(".mp4"):
                 args += ["-ss", "1.5"]
-            args += ["-i", src, "-frames:v", "1", "-vf", "scale=384:-2", "-q:v", "4", str(out)]
+            args += ["-i", src, "-frames:v", "1", "-vf", f"scale={THUMB}:-2", "-q:v", "4", str(out)]
             subprocess.run(args, capture_output=True)
         return base64.b64encode(out.read_bytes()).decode() if out.exists() else None
 
@@ -132,12 +135,13 @@ Give a short reason (max 15 words). Reply as JSON."""
     if r is None:
         return {"score": None, "reason": f"not judged ({err})"}
     score = 0.75 * r["matches_line"] + 0.25 * r["visual_quality"]
-    if r["has_overlay_text_or_watermark"]:
-        score -= 2.5
     if r["distorted_or_wrong_anatomy"]:
         score -= 3
     if r["matches_line"] <= 3:
         score = min(score, r["matches_line"])
+    # a −2.5 penalty still let 8/10 stamped stills pass (bakeoff judge_wm), so a watermark is a hard reject
+    if r["has_overlay_text_or_watermark"]:
+        score = min(score, 2.0)
     return {"score": round(max(0.0, min(10.0, score)), 1), "reason": f'{r["subject_shown"][:60]} — {r["reason"][:90]}',
             "detail": r}
 

@@ -894,6 +894,62 @@ def _ltx(img, prompt, out):
         tmp.unlink(missing_ok=True)
 
 
+ESRGAN = ROOT / ".tools" / "realesrgan"
+RIFE = ROOT / ".tools" / "rife"
+
+
+def enhance_ready():
+    return (ESRGAN / "realesrgan-ncnn-vulkan").exists() and (RIFE / "rife-v4.6").exists()
+
+
+def _width(path):
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width",
+                        "-of", "csv=p=0", str(path)], capture_output=True, text=True, timeout=20)
+    try:
+        return int(r.stdout.strip().split(",")[0])
+    except ValueError:
+        return 0
+
+
+def enhance_clip(clip):
+    """Sharpen + smooth an AI clip (bake-off winner, Oct 2026): RIFE v4.6 doubles the frames (24 → 48 fps, so the
+    later slow-down to fit a long scene stays fluid instead of juddering), then Real-ESRGAN animevideov3 ×2 gives
+    1280×2176 — sharper than the slow x4plus model and ~1.5 min per clip. Idempotent: already-wide clips are skipped.
+    Any failure keeps the original clip."""
+    if not enhance_ready() or _width(clip) >= 1000:
+        return False
+    work = clip.with_name(clip.stem + ".enh")
+    shutil.rmtree(work, ignore_errors=True)
+    src, mid, up = work / "src", work / "mid", work / "up"
+    for d in (src, mid, up):
+        d.mkdir(parents=True)
+    tmp = clip.with_name(clip.stem + ".enh.mp4")
+    try:
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(clip), str(src / "%04d.png")], check=True, timeout=300)
+        n = len(list(src.glob("*.png")))
+        run_heavy([str(RIFE / "rife-ncnn-vulkan"), "-i", str(src), "-o", str(mid), "-m", str(RIFE / "rife-v4.6"),
+                   "-n", str(n * 2), "-f", "%04d.png"], timeout=900)
+        run_heavy([str(ESRGAN / "realesrgan-ncnn-vulkan"), "-i", str(mid), "-o", str(up), "-m", str(ESRGAN / "models"),
+                   "-n", "realesr-animevideov3", "-s", "2", "-f", "png"], timeout=1800)
+        if len(list(up.glob("*.png"))) < n * 2 - 2:
+            raise RuntimeError("upscaler wrote too few frames")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-framerate", "48", "-i", str(up / "%04d.png"), "-c:v", "libx264",
+                        "-crf", "15", "-preset", "medium", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(tmp)],
+                       check=True, timeout=600)
+        if not _clip_ok(tmp):
+            raise RuntimeError("enhanced clip unreadable")
+        tmp.replace(clip)
+        return True
+    except InterruptedError:
+        raise
+    except Exception as e:
+        log(f"  ⚠ enhance {clip.parent.name}/{clip.name} failed (original kept): {str(e)[-200:]}")
+        return False
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+        tmp.unlink(missing_ok=True)
+
+
 def _fresh(out, img):
     """A finished clip newer than its still. A broken/partial file (e.g. the worker was stopped mid-render) is deleted
     so the clip is simply made again instead of crashing the build."""
@@ -1008,7 +1064,10 @@ def gen_motion(spec):
             out.unlink(missing_ok=True)
             continue
         moving.add(i)
-        log(f"  🎬 AI clip {slug}/{'%02d' % i} {time.time() - t:.0f}s ({verdict.get('score')}/10)")
+        progress(slug, step=k, detail=f"✨ scene {i + 1}: smoothing + sharpening the AI clip (~1.5 min)")
+        enh = enhance_clip(out)
+        log(f"  🎬 AI clip {slug}/{'%02d' % i} {time.time() - t:.0f}s ({verdict.get('score')}/10)"
+            + (" · smoothed + sharpened" if enh else ""))
     progress(slug, step=len(plan), detail=f"{len(moving)}/{len(scenes)} scenes move")
     log(f"  🎥 {slug}: {len(moving)}/{len(scenes)} scenes move")
 

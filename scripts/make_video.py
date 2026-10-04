@@ -614,13 +614,25 @@ def cut_times(proj):
 
 
 def master(proj, src, dst, sfx=True):
-    """Final master for Instagram: SFX (riser on the hook, whoosh on every cut) + high-bitrate H.264 / 48 kHz AAC."""
+    """Final master for Instagram: SFX (riser on the hook, a varied whoosh on every cut, a bass hit on the payoff
+    scene, a ping on the CTA card) + high-bitrate H.264 / 48 kHz AAC."""
     inputs, filt, labels = ["-i", str(src)], [], ["[0:a]"]
     if sfx and SFX.exists():
         cues = [("riser.wav", 0.0, 0.32)]
-        whooshes = ["whoosh1.wav", "whoosh2.wav", "whoosh3.wav"]
-        for k, t in enumerate(cut_times(proj)[1:]):
-            cues.append((whooshes[k % 3], max(0.0, t - 0.12), 0.42))
+        # (file, seconds from file start to its peak) so each whoosh crests on the cut
+        whooshes = [("whoosh1.wav", 0.12), ("whoosh2.wav", 0.12), ("whoosh3.wav", 0.12),
+                    ("whoosh4.wav", 0.12), ("whoosh5.wav", 0.8)]
+        whooshes = [w for w in whooshes if (SFX / w[0]).exists()]
+        cuts = cut_times(proj)[1:]
+        first = sum(map(ord, proj.name)) % len(whooshes)
+        for k, t in enumerate(cuts):
+            name, lead = whooshes[(first + k) % len(whooshes)]
+            cues.append((name, max(0.0, t - lead), 0.42))
+        # last cut is the CTA card; the one before it is the story's payoff line
+        if len(cuts) >= 3 and (SFX / "impact1.wav").exists():
+            cues.append(("impact1.wav", cuts[-2], 0.38))
+        if cuts and (SFX / "ping.wav").exists():
+            cues.append(("ping.wav", cuts[-1] + 0.25, 0.22))
         for n, (name, t, vol) in enumerate(cues, 1):
             inputs += ["-i", str(SFX / name)]
             filt.append(f"[{n}:a]volume={vol},adelay={int(t * 1000)}|{int(t * 1000)}[s{n}]")
