@@ -3,11 +3,13 @@
 - Art Director  (`judge`)    — looks at a candidate image / video frame and scores how well it shows the scene's line.
 - Fixer         (`rethink`)  — when nothing scores well, proposes a better stock search and a simpler AI prompt.
 
-Model: qwen3-vl:8b (vision + text). It stays loaded for a few minutes while it judges a batch, and the worker calls
-`unload()` before every heavy job so it never competes with FLUX / LTX / the renderer for RAM.
+Model: qwen3-vl:8b (vision + text). It stays loaded for a few minutes while it judges a batch; every call takes the
+machine-wide heavy lock and the worker calls `unload()` before every heavy job, so it never competes with
+FLUX / LTX / the renderer for RAM.
 """
 import base64, json, pathlib, subprocess, tempfile, urllib.request
 
+from heavylock import heavy_lock
 OLLAMA = "http://127.0.0.1:11434"
 MODEL = "qwen3-vl:8b-instruct"
 ACCEPT = 7      # auto-accept a candidate at or above this score
@@ -31,7 +33,7 @@ def _chat(prompt, image=None, schema=None, timeout=240):
     if schema:
         body["format"] = schema
     req = urllib.request.Request(f"{OLLAMA}/api/chat", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with heavy_lock(pausable=False), urllib.request.urlopen(req, timeout=timeout) as r:  # never alongside FLUX / LTX / render
         return json.load(r)["message"]["content"]
 
 

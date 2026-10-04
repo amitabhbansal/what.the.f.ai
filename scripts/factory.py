@@ -450,10 +450,18 @@ def show(spec):
 
 
 # ─────────────────────────── production ───────────────────────────
+from heavylock import heavy_lock  # noqa: E402  one heavy GPU/RAM job at a time — shared with agents.py and bakeoff.py
+
+
 def run_heavy(cmd, cwd=ROOT, env=None, timeout=None):
     """Run one heavy job; abort promptly if the factory gets paused."""
     if PAUSED.exists():
         raise InterruptedError
+    with heavy_lock():
+        return _run_heavy(cmd, cwd, env, timeout)
+
+
+def _run_heavy(cmd, cwd=ROOT, env=None, timeout=None):
     try:
         import agents
         agents.unload()  # never share RAM between the vision model and FLUX / LTX / render

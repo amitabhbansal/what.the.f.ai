@@ -24,3 +24,4 @@ __pycache__/
 *.tmp
 .playwright-mcp/
 carousel-test/
+bakeoff/
