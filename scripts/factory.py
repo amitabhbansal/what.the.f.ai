@@ -275,7 +275,7 @@ def validate_spec(spec):
         bad = [w for w in ("cutaway", "diagram", "infographic", "split image", "split-screen", "labeled", "labelled", "versus",
                            "side by side", "chart", "graph", "map of", "timeline") if s.get("img") and w in s["img"].lower()]
         if bad:
-            errs.append(f"scene {i}: img prompt uses {bad} — FLUX can't draw diagrams/split layouts; show ONE concrete thing instead")
+            errs.append(f"scene {i}: img prompt uses {bad} — FLUX can't draw diagrams/split layouts; show ONE concrete thing (use the scene's \"map\" / \"chart\" / \"scale\" field for those)")
         if s.get("img") and "no text" not in s["img"].lower():
             errs.append(f"scene {i}: img prompt must include 'no text'")
         if s.get("hi") and s["hi"].lower().strip("?.!,") not in s["text"].lower():
@@ -293,6 +293,26 @@ def validate_spec(spec):
                         errs.append(f"scene {i}: press_media {urllib.parse.urlparse(u).netloc} isn't an institution/press-release host "
                                     "(news outlets' photos aren't ours to reuse — use the original university/agency release; "
                                     "see scripts/trends.py PRESS_OK)")
+        info = [k for k in INFO_KINDS if s.get(k)]
+        if info and anim:
+            errs.append(f"scene {i}: {info[0]} is for footage reels (animated reels draw their own world)")
+        elif len(info) > 1:
+            errs.append(f"scene {i}: one motion graphic per scene (got {info})")
+        elif info:
+            errs += [f"scene {i}: {e}" for e in check_info(info[0], s[info[0]])]
+            if lay not in (None, "hook", "photo", "video"):
+                errs.append(f"scene {i}: a {info[0]} scene needs layout hook/photo/video (it plays full-screen)")
+        tr = s.get("transform")
+        if tr is not None:
+            if anim:
+                errs.append(f"scene {i}: transform is for footage reels")
+            elif not isinstance(tr, dict) or not isinstance(tr.get("to"), str) or not 4 <= words(tr["to"]) <= 30:
+                errs.append(f"scene {i}: transform must be {{\"to\": \"<the SAME object in its after state, 4–30 words>\", "
+                            "\"motion\": \"<how it changes>\"}")
+            elif not s.get("img"):
+                errs.append(f"scene {i}: transform needs an img (the BEFORE picture)")
+        if s.get("robot") and (anim or not s.get("img")):
+            errs.append(f"scene {i}: robot (cameo in a photo) needs a footage-reel scene with an img")
         if s.get("motion"):
             clips += 1
             if not s.get("img"):
@@ -933,18 +953,32 @@ LTX_BUDGET = 4       # max AI-animated clips per reel — HQ 640×1088 takes ~7.
 LTX_SIZE = ("1120", "640")  # -H, -W: ~2× the pixels of 448×768 → visibly sharper after upscaling to 1080×1920
 
 
-def _ltx(img, prompt, out):
+def _ltx(img, prompt, out, sound=None):
+    """sound: describe the scene's ambience → LTX generates it with the picture; saved as NN.amb.wav next to the clip
+    (make_video mixes it quietly under that scene)."""
     tmp = out.with_name(out.stem + ".part.mp4")  # rename only when complete: a stopped worker never leaves a stub
     tmp.unlink(missing_ok=True)
     try:
         run_heavy([str(LTX), "generate", "--distilled", "--low-ram", "--model", str(LTX_MODEL), "--image", str(img),
-                   "-p", prompt, "-H", LTX_SIZE[0], "-W", LTX_SIZE[1], "-f", "73", "--frame-rate", "24", "--no-audio",
-                   "-o", str(tmp)], env=dict(os.environ, HF_HUB_OFFLINE="1"), timeout=3600)
+                   "-p", f"{prompt}. Sound: {sound}" if sound else prompt, "-H", LTX_SIZE[0], "-W", LTX_SIZE[1], "-f", "73",
+                   "--frame-rate", "24", *([] if sound else ["--no-audio"]), "-o", str(tmp)],
+                  env=dict(os.environ, HF_HUB_OFFLINE="1"), timeout=3600)
         if not _clip_ok(tmp):
             raise RuntimeError("video model produced an unreadable clip")
+        if sound:
+            save_ambience(tmp, out.with_name(out.name[:2] + ".amb.wav"))
         tmp.replace(out)
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def save_ambience(clip, wav):
+    """The AI clip's own soundtrack → mono wav, faded in/out, -24 LUFS (a bed, never louder than the narrator)."""
+    r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(clip), "-vn", "-ac", "1", "-ar", "48000", "-af",
+                        "afade=t=in:d=0.4,areverse,afade=t=in:d=0.6,areverse,loudnorm=I=-24:TP=-6", str(wav)],
+                       capture_output=True, text=True)
+    if r.returncode or not wav.exists():
+        wav.unlink(missing_ok=True)
 
 
 ESRGAN = ROOT / ".tools" / "realesrgan"
@@ -1093,9 +1127,13 @@ def gen_motion(spec):
     ch = choices(slug)
     scenes = review_scenes(spec)
     moving = set()
+    make_infographics(spec, gen, moving)
+    robot_cameos(spec, gen)
     progress(slug, "video", 0, len(scenes), "placing stock footage")
     used_urls = set()
     for k, i in enumerate(scenes):
+        if i in moving:  # a map / chart / scale clip
+            continue
         out = gen / ("%02d.broll.mp4" % i)
         vid = ch.get("%02d" % i, {}).get("video")
         vids = [c for c in cands(slug, i) if c.get("kind") == "video"]
@@ -1134,7 +1172,9 @@ def gen_motion(spec):
         return
     target = max(1, -(-len(scenes) * MOTION_SHARE // 1))
     kind = lambda i: (ch.get("%02d" % i, {}).get("chosen") or "").split("-")[0]
-    forced = [i for i in scenes if is_video_scene(spec["scenes"][i]) and i not in moving]
+    # transformation shots first (the scene's whole point is the change), then forced video scenes
+    forced = [i for i in scenes if spec["scenes"][i].get("transform") and i not in moving]
+    forced += [i for i in scenes if is_video_scene(spec["scenes"][i]) and i not in moving and i not in forced]
     # AI images and scenes with a motion prompt first; then real photos with a camera-only move (the subject itself is
     # never changed, and the Art Director rejects any warped clip)
     extra = [i for i in scenes if i not in moving and i not in forced]
@@ -1159,13 +1199,24 @@ def gen_motion(spec):
         progress(slug, step=k, detail=f"🎬 scene {i + 1}: HQ AI animation (~7-8 min) — “{prompt[:70]}”")
         t = time.monotonic()
         try:
-            _ltx(img, prompt, out)
+            if sc.get("transform"):
+                import transform
+                tr = sc["transform"]
+                after = gen / "src" / ("%02d.after.png" % i)
+                after.parent.mkdir(exist_ok=True)
+                if not (after.exists() and after.stat().st_mtime > img.stat().st_mtime):
+                    progress(slug, step=k, detail=f"🔁 scene {i + 1}: drawing the AFTER state — “{tr['to'][:60]}”")
+                    transform.edit(img, tr["to"], after)
+                progress(slug, step=k, detail=f"🔁 scene {i + 1}: transformation shot (~8-10 min)")
+                transform.morph(img, after, tr.get("motion") or tr["to"], out)
+            else:
+                _ltx(img, prompt, out, sc.get("sound"))
         except RuntimeError as e:
             log(f"  AI clip FAILED {slug}/{'%02d' % i} (still used): {str(e)[-200:]}")
             out.unlink(missing_ok=True)
             continue
         verdict = agents.judge(out, sc, spec["title"], kind="video") if agents.available() else {"score": None}
-        intact = agents.clip_intact(out) if agents.available() else {"ok": True}
+        intact = agents.clip_intact(out) if agents.available() and not sc.get("transform") else {"ok": True}
         if not intact["ok"]:  # e.g. the subject dissolves into sparks by the last frame
             verdict = {"score": 2, "reason": f"falls apart by the end: {intact.get('reason', '')}"}
         if verdict.get("score") is not None and verdict["score"] < agents.GOOD_ENOUGH:
@@ -1178,7 +1229,100 @@ def gen_motion(spec):
         log(f"  🎬 AI clip {slug}/{'%02d' % i} {time.monotonic() - t:.0f}s ({verdict.get('score')}/10)"
             + (" · smoothed + sharpened" if enh else ""))
     progress(slug, step=len(plan), detail=f"{len(moving)}/{len(scenes)} scenes move")
+    parallax_stills(spec, gen, [i for i in scenes if i not in moving], moving)
     log(f"  🎥 {slug}: {len(moving)}/{len(scenes)} scenes move")
+
+
+INFO_KINDS = ("map", "chart", "scale")
+PARALLAX = True  # remaining still photos get a 2.5D depth camera move (never repaints the photo)
+
+
+def info_kind(sc):
+    return next((k for k in INFO_KINDS if sc.get(k)), None)
+
+
+def check_info(kind, d):
+    import infographic
+    return infographic.check(kind, d)
+
+
+def scene_seconds(slug, i, default=4.0):
+    """How long scene i is on screen (its voice line + the layout's 0.6 s tail)."""
+    try:
+        meta = json.loads((ROOT / "projects" / slug / "audio_meta.json").read_text())
+        return float(next(v for v in meta["voices"] if v["frame"] == i + 1)["duration_s"]) + 0.6
+    except (OSError, ValueError, StopIteration, KeyError):
+        return default
+
+
+def make_infographics(spec, gen, moving):
+    """Scenes with "map" / "chart" / "scale" → a motion-graphic clip (gen/NN.broll.mp4) rendered by HyperFrames."""
+    import infographic
+    slug = spec["slug"]
+    for i, sc in enumerate(spec["scenes"]):
+        k = info_kind(sc)
+        if not k:
+            continue
+        out, stamp = gen / ("%02d.broll.mp4" % i), gen / ("%02d.info.json" % i)
+        secs = round(scene_seconds(slug, i), 1)
+        key = json.dumps([k, sc[k], secs], sort_keys=True)
+        if not (out.exists() and stamp.exists() and stamp.read_text() == key):
+            note(slug, f"🗺 scene {i + 1}: rendering the {k}")
+            try:
+                infographic.render(k, sc[k], out, secs)
+            except (RuntimeError, OSError) as e:
+                log(f"  ⚠ {slug}/{'%02d' % i}: {k} render failed — using the still: {str(e)[-300:]}")
+                out.unlink(missing_ok=True)
+                continue
+            stamp.write_text(key)
+        log(f"  🗺 {slug}/{'%02d' % i}: {k} clip")
+        moving.add(i)
+
+
+def robot_cameos(spec, gen):
+    """Scenes with "robot": "<where>" get the page's robot edited into their picture. NN.robot.json holds the hash of
+    the picture with the robot, so a re-run never stacks two robots but a newly chosen picture gets one."""
+    import hashlib
+    import transform
+    from PIL import Image
+    digest = lambda p: hashlib.sha1(p.read_bytes()).hexdigest()
+    for i, sc in enumerate(spec["scenes"]):
+        if not sc.get("robot"):
+            continue
+        img, stamp = gen / ("%02d.png" % i), gen / ("%02d.robot.json" % i)
+        if not img.exists() or (stamp.exists() and stamp.read_text() == digest(img)):
+            continue
+        note(spec["slug"], f"🤖 scene {i + 1}: putting the robot into the picture")
+        tmp = gen / ("%02d.robot.png" % i)
+        try:
+            transform.robot_in(img, sc["robot"] if isinstance(sc["robot"], str) else "", tmp)
+            size = Image.open(img).size
+            (gen / "src").mkdir(exist_ok=True)
+            shutil.copy(img, gen / "src" / ("%02d.norobot.png" % i))
+            Image.open(tmp).convert("RGB").resize(size, Image.LANCZOS).save(img)
+            stamp.write_text(digest(img))
+        except RuntimeError as e:
+            log(f"  ⚠ {spec['slug']}/{'%02d' % i}: robot cameo failed — plain picture kept: {str(e)[-200:]}")
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def parallax_stills(spec, gen, still, moving):
+    if not PARALLAX:
+        return
+    import parallax
+    slug = spec["slug"]
+    for n, i in enumerate(still):
+        img, out = gen / ("%02d.png" % i), gen / ("%02d.clip.mp4" % i)
+        if not img.exists() or _fresh(out, img):
+            continue
+        note(slug, f"🌄 scene {i + 1}: depth camera move")
+        try:
+            parallax.render(img, out, scene_seconds(slug, i), parallax.MOVES[(i + n) % len(parallax.MOVES)])
+            moving.add(i)
+        except (RuntimeError, OSError) as e:
+            log(f"  ⚠ {slug}/{'%02d' % i}: parallax failed — plain still: {str(e)[-200:]}")
+            out.unlink(missing_ok=True)
 
 
 def ltx_ready():

@@ -8,7 +8,7 @@ Every gesture returns to the rest pose, all tweens use absolute times, and the r
 
   html, js, sfx = rig(P, dur, words, gestures, accent)      gestures = [(t, name), ...]
 """
-import math
+import re
 
 X, BOTTOM, SCALE = 14, 1150, 0.96
 VW, VH = 300, 380
@@ -123,31 +123,85 @@ def gesture(P, name, t):
     return [], 0
 
 
+# Mouth shapes (Preston Blair / Rhubarb set) as the visor mouth's ellipse radii (rx, ry)
+MOUTH = {"X": (15, 4), "A": (13, 2), "B": (16, 6), "C": (17, 10), "D": (18, 15), "E": (13, 11), "F": (8, 8),
+         "G": (15, 5), "H": (16, 9)}
+_V = {"ɑ": "D", "a": "D", "æ": "C", "ʌ": "C", "ɛ": "C", "e": "C", "ə": "B", "ᵻ": "B", "ɪ": "B", "i": "B", "ɐ": "C",
+      "ɔ": "E", "o": "E", "ɜ": "E", "ɚ": "E", "ɹ": "E", "r": "E", "u": "F", "ʊ": "F", "w": "F",
+      "m": "A", "b": "A", "p": "A", "f": "G", "v": "G", "l": "H", "ɫ": "H"}
+_VOWELS = set("ɑaæʌɛeəᵻɪiɐɔoɜɚuʊ")
+_phon = None
+
+
+def _phonemes(texts):
+    global _phon
+    if _phon is None:
+        try:
+            import espeakng_loader
+            from phonemizer.backend import EspeakBackend
+            from phonemizer.backend.espeak.wrapper import EspeakWrapper
+            EspeakWrapper.set_library(espeakng_loader.get_library_path())
+            EspeakWrapper.set_data_path(espeakng_loader.get_data_path())
+            _phon = EspeakBackend("en-us", with_stress=False)
+        except Exception:
+            _phon = False
+    if not _phon:
+        return [""] * len(texts)
+    return _phon.phonemize(texts, strip=True)
+
+
+def visemes(words, dur):
+    """[(t, shape)] — each word's phonemes spread over its spoken time (vowels held longer), rest between words."""
+    ws = [(float(w["start"]), float(w["end"]), w["text"]) for w in words if float(w["start"]) < dur]
+    if not ws:
+        return []
+    phs = _phonemes([re.sub(r"[^A-Za-z0-9' -]", "", t) or "a" for _, _, t in ws])
+    out = []
+    for k, ((a, b, txt), ph) in enumerate(zip(ws, phs)):
+        b = min(b, ws[k + 1][0] if k + 1 < len(ws) else dur)
+        segs = [(c, 1.7 if c in _VOWELS else 1.0) for c in ph if c in _V or (c.isalpha() and c != "ː")]
+        if not segs:
+            segs = [("ə", 1.0)] * max(1, len(txt) // 3)
+        total = sum(w for _, w in segs)
+        t = a
+        for c, w in segs:
+            out.append((round(t, 3), _V.get(c, "B")))
+            t += (b - a) * w / total
+        nxt = ws[k + 1][0] if k + 1 < len(ws) else dur
+        if nxt - b > 0.12:
+            out.append((round(b, 3), "X"))
+    merged = []
+    for t, v in out:  # drop repeats and flickers shorter than 50 ms (unreadable at 30 fps)
+        if merged and (v == merged[-1][1] or t - merged[-1][0] < 0.05):
+            if t - merged[-1][0] < 0.05 and v != merged[-1][1]:
+                merged[-1] = (merged[-1][0], v)
+            continue
+        merged.append((t, v))
+    return merged
+
+
+def lipsync(P, words, dur):
+    js = []
+    for t, v in visemes(words, dur):
+        rx, ry = MOUTH[v]
+        js.append(f'tl.to("#{P}-m-mouth", {{ attr: {{ rx: {rx}, ry: {ry} }}, duration: 0.05, ease: "none" }}, {t:.2f});')
+    return js
+
+
 def rig(P, dur, words, gestures, acc):
     """html, js lines, sfx events [(t, name, vol)] for one scene."""
     js = [f'tl.set("#{P}-m-arm{s}", {{ rotation: {REST["arm" + s]}, scaleY: 1, svgOrigin: "{(SHOULDER_L if s == "L" else SHOULDER_R)[0]} {SHOULDER_L[1]}" }}, 0);'
           for s in "LR"]
     js += [f'tl.set("#{P}-m-head", {{ rotation: 0, y: 0, svgOrigin: "{NECK[0]} {NECK[1]}" }}, 0);',
            f'tl.set(".{P}-m-pupil", {{ x: 0, y: 0 }}, 0);',
-           f'tl.set("#{P}-m-mouth", {{ scaleY: 0.4, svgOrigin: "150 178" }}, 0);']
+           f'tl.set("#{P}-m-mouth", {{ attr: {{ rx: {MOUTH["X"][0]}, ry: {MOUTH["X"][1]} }} }}, 0);']
     # idle float (finite repeats) + antenna glow
     n = max(1, int((dur + 0.5) / 1.2))
     js.append(f'tl.fromTo("#{P}-m-float", {{ y: 0 }}, {{ y: -10, duration: 0.6, ease: "sine.inOut", repeat: {2 * n - 1}, yoyo: true }}, 0);')
     js.append(f'tl.fromTo("#{P}-m-shadow", {{ scaleX: 1 }}, {{ scaleX: 0.9, svgOrigin: "150 368", duration: 0.6, ease: "sine.inOut", repeat: {2 * n - 1}, yoyo: true }}, 0);')
     js.append(f'tl.fromTo("#{P}-m-ant", {{ scale: 1 }}, {{ scale: 1.25, svgOrigin: "150 26", duration: 0.4, ease: "sine.inOut", repeat: {max(1, int(dur / 0.4)) - 1}, yoyo: true }}, 0);')
-    # lip-sync: open on each word, close at its end
-    ws = [(round(float(w["start"]), 2), round(float(w["end"]), 2), w["text"]) for w in words if float(w["start"]) < dur]
-    free = 0.0
-    for k, (a, b, txt) in enumerate(ws):
-        a = max(a, free)
-        nxt = ws[k + 1][0] if k + 1 < len(ws) else dur + 0.5
-        close = round(max(a + 0.07, min(b - 0.06, nxt - 0.1)), 2)
-        if close + 0.02 > nxt:
-            continue
-        op = 1.0 + 0.6 * ((len(txt) % 4) / 3)
-        js.append(f'tl.to("#{P}-m-mouth", {{ scaleY: {op:.2f}, svgOrigin: "150 178", duration: {math.floor(min(0.07, close - a - 0.01) * 100) / 100} }}, {a:.2f});')
-        js.append(f'tl.to("#{P}-m-mouth", {{ scaleY: 0.4, svgOrigin: "150 178", duration: {math.floor(min(0.08, nxt - close - 0.02) * 100) / 100} }}, {close:.2f});')
-        free = close + min(0.08, nxt - close - 0.01)
+    # lip-sync: phoneme-accurate mouth shapes (visemes) inside each word's timing
+    js += lipsync(P, words, dur)
     # gestures, spaced; blinks in the gaps
     plan, free, sfx = [], 0.0, []
     for t, name in sorted(gestures):  # a gesture may start once the previous one is back at rest

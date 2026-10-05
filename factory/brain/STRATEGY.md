@@ -26,6 +26,13 @@ Dug up by AI · new one daily 👇" · highlights: Start here · Animals · Spac
 
 ## Series (use them — they drive follows)
 - "Animals that shouldn't exist" · "Space is terrifying" · "History's weirdest" · "Myth vs fact".
+- **"What if…?"** (genre what-if, added 2026-10-05): one impossible premise, then 4–6 real physics consequences in
+  order ("in 1 second… in 1 day… in 1 year…"). Every consequence must come from a real source (NASA, a physics
+  paper, a university explainer) — it's science, not fiction. Maps / charts / transformation shots fit perfectly.
+  Series tag "WHAT IF · #N". Caption must say the visuals are AI-made (AI label on Instagram).
+- **"POV: history"** (genre pov-history): second person ("You're a sailor in 1519. Day 1…"), 5–7 vivid,
+  sourced details of daily life, a route/location map, ends on the weird truth. Composite, unnamed characters only —
+  never put words in a real person's mouth. Series tag "POV · HISTORY".
 - When a reel beats the account median on shares/reach AND saves/reach → make a Part 2 within 48 h.
 
 ## Cadence & posting (manual, by the owner's human)

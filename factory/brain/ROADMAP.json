@@ -143,7 +143,7 @@
    "why": "The payoff of many facts is a change (apple browns, bread goes stale, star collapses). Today we cut between two unrelated pictures, which caused the 'whole red apple vs brown slice' mismatch.",
    "how": "FLUX.2-klein edit (already installed, multi-reference) turns picture A into the SAME object in state B; LTX-2.5 'keyframe' (already installed) morphs A→B as one clip. ~2 min + one LTX clip (~15 min).",
    "my_take": "Best next upgrade: fixes coherence and gives the strongest visual payoff. Pilot on one reel.",
-   "status": "suggested"
+   "status": "done"
   },
   {
    "id": "talking-robot",
@@ -154,7 +154,7 @@
    "why": "A character whose mouth moves with the voice keeps eyes on screen and builds a recognisable page persona.",
    "how": "Cheap: Rhubarb Lip Sync (free, Mac) reads our voiceover and outputs mouth shapes → swap 6 mouth drawings on the robot. Rich: LTX-2.5 'a2v' (already installed) animates the robot from the narration audio.",
    "my_take": "Start with Rhubarb (seconds per reel, fully controllable); try a2v for intros only.",
-   "status": "suggested"
+   "status": "done"
   },
   {
    "id": "depth-parallax",
@@ -165,7 +165,7 @@
    "why": "Footage reels with stills use a flat zoom. A depth-based 2.5D move makes real photos feel like video — with zero risk of AI-made mistakes.",
    "how": "mflux depth model (already installed) makes a depth map per photo; HyperFrames/ffmpeg moves foreground and background separately.",
    "my_take": "Cheap and safe; lifts every footage reel.",
-   "status": "suggested"
+   "status": "done"
   },
   {
    "id": "scale-comparison",
@@ -176,7 +176,7 @@
    "why": "Scale comparisons are among the most shared faceless formats (people send them to friends to win arguments) — our weakest metric is shares.",
    "how": "Z-Image cut-outs drawn to true scale + a continuous zoom-out camera in HyperFrames (Three.js later for 3D). Fits space/animals/history pillars.",
    "my_take": "High share potential; reuse our prop/keying pipeline.",
-   "status": "suggested"
+   "status": "done"
   },
   {
    "id": "what-if",
@@ -187,7 +187,7 @@
    "why": "'What if the Moon vanished?' style reels spark debate in comments and suit the AI-experiments pillar.",
    "how": "Brain writes science-grounded scenarios; LTX + FLUX make the imagined scenes (labelled as AI); sources cited.",
    "my_take": "Good second series once transformation shots exist.",
-   "status": "suggested"
+   "status": "done"
   },
   {
    "id": "pov-history",
@@ -198,7 +198,7 @@
    "why": "First-person history POVs are a proven share format and fit our 25% history pillar.",
    "how": "LTX first-person clips + FLUX stills in one consistent style, narrated in second person.",
    "my_take": "Try after scale comparisons; needs careful accuracy checks.",
-   "status": "suggested"
+   "status": "done"
   },
   {
    "id": "ltx-native-audio",
@@ -209,7 +209,7 @@
    "why": "LTX-2.5 can generate matching ambient/foley sound with each clip; we currently switch it off.",
    "how": "Drop --no-audio, mix the clip's sound at low level under voice + music. Test on 3 clips first.",
    "my_take": "Free to test; keep only if it sounds natural.",
-   "status": "suggested"
+   "status": "done"
   },
   {
    "id": "mascot-lora",
@@ -220,7 +220,7 @@
    "why": "The robot is pasted on top today; having it hold the apple or float in space looks far more premium.",
    "how": "FLUX.2-klein edit with robot reference images, or train a small robot LoRA with mflux-train (installed).",
    "my_take": "After talking-robot; try reference-image editing before training.",
-   "status": "suggested"
+   "status": "done"
   },
   {
    "id": "maps-charts",
@@ -231,7 +231,7 @@
    "why": "Geography/history facts (borders, migrations, empires) explain better on an animated map than on stock photos.",
    "how": "HyperFrames registry already ships map and chart blocks; brain picks them for geography/number facts.",
    "my_take": "Cheap win for history reels.",
-   "status": "suggested"
+   "status": "done"
   }
  ]
 }

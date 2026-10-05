@@ -148,6 +148,8 @@ Copilot Brain (hourly)  ──►  ideas  ──►  YOU approve  ──►  que
   Art Director (local vision AI): scores every photo / clip / AI image 0–10, retries weak scenes
   AI images (Z-Image Turbo + FLUX.2 Klein, one take each): only when no real photo fits
   Motion: ~half the scenes move — stock footage first, then LTX AI clips (smoothed with RIFE + sharpened with Real-ESRGAN)
+  Visual power-ups: transformation shots (FLUX.2 edit → LTX two-anchor time-lapse), maps / charts / true-scale
+  comparisons (D3 + HyperFrames), robot cameos inside real photos, depth-parallax camera moves on every other still
   Quality gate: if visuals stay weak after every fallback, the reel is DROPPED (the Brain learns why)
   One narrator (Kokoro am_michael) · original AI score (ACE-Step, stock fallback)
   captions · brand · sound design · Instagram-ready render + clean cover + carousel twin
@@ -164,6 +166,7 @@ Copilot Strategist (daily) reads Instagram analytics → steers the next ideas
 | `scripts/factory.py` | the factory: queue, validator, worker, agents pipeline, CLI |
 | `scripts/make_video.py`, `layout_cinema.py` | spec → rendered reel (layout, captions, sound, cover) |
 | `scripts/anim_assets.py`, `anim_templates.py`, `layout_anim.py`, `mascot.py` | animated explainers: draw world + props → scene templates → camera/props/fx → robot mascot |
+| `scripts/transform.py`, `parallax.py`, `infographic.py` | visual power-ups: before→after time-lapse shots + robot cameos, 2.5D depth camera moves, map / chart / scale clips |
 | `scripts/agents.py` | Art Director / Fixer / motion-prompt agents (local Ollama vision model) |
 | `scripts/stock.py` | free photo + footage search |
 | `scripts/dashboard.py` | the dashboard |

@@ -233,6 +233,33 @@ Writing rules (the validator enforces most of them):
 - Optional special layouts (use only when they fit): `"layout": "trio", "trio": [1,2,3], "labels": ["1","2","3"]`
   (three images side by side — e.g. a "which would you try?" finale), quiz layouts `letter` / `countdown` /
   `answer` (field reference: a finished spec is in `factory/brain/example-spec.json`).
+- **Visual power-ups (footage reels; use 1–2 per reel where the story NEEDS them, never as decoration):**
+  - **Transformation shot** — `"transform": {"to": "<the SAME object in its after state>", "motion": "<how it
+    changes>"}` on the scene whose `img` is the BEFORE. The factory edits that exact picture into the AFTER state
+    (FLUX.2 edit: same object, framing, light) and animates one continuous change between them (LTX, both ends
+    anchored). Use it for anything that changes over time: browning, rusting, melting, rotting, growing, freezing,
+    ageing, erosion. This is the fix for "brown slice vs whole red apple" mismatches — BEFORE and AFTER are always
+    the same shot. `to` example: "the cut white flesh of the same apple half has turned rusty brown, darker at the edges".
+  - **Map** — `"map": {"to": [lon, lat, zoom], "pins": [{"at": [lon, lat], "label": "Point Nemo"}], "ring": {"at":
+    [lon, lat], "km": 2688}, "route": [[lon, lat], …], "highlight": ["Brazil"]}` → a globe that flies to the place
+    and drops the pin / draws the route / lights the country. zoom 1 = whole globe, 3–6 = a region, 10+ = a city.
+    Use for WHERE beats (places, migrations, voyages, borders, "only in X"). Coordinates must be real (look them up).
+  - **Chart** — `"chart": {"bars": [{"label": "Hurricane", "value": 280}, …, {"label": "Neptune", "value": 2100}],
+    "unit": "km/h", "log": false}` — 2–5 bars that grow one by one, punchline LAST. For "X is N times bigger/faster".
+  - **Scale comparison** — `"scale": {"items": [{"label": "You", "m": 1.75, "draw": "an adult man standing"},
+    {"label": "Blue whale", "m": 30, "draw": "a blue whale"}]}` — real photo cut-outs lined up at TRUE scale; the
+    camera starts on the smallest and pulls back until the biggest fits. `m` = height in metres; use `len` instead for long things seen from the side (whale, bus, snake).
+  - Map / chart / scale scenes still need an `img` (fallback + thumbnail) and an `hi`/`text` like any scene; their
+    clip plays full-screen with the captions on top. Don't put a `title` in them when the scene text says the same.
+  - **Robot cameo** — `"robot": "<where in the picture>"` puts our robot into that scene's photo as a 3D toy (e.g.
+    "standing on the cutting board next to the apple, looking at it"). Max ONE per reel, on the hook or the payoff
+    — it's the page's signature, not a gimmick on every scene. Never on scenes with real people or press photos.
+  - Every other still photo automatically gets a **depth parallax camera move** (2.5D: near things slide past far
+    things; the photo itself is never repainted), so you don't need `motion` just to avoid a static frame.
+  - **AI ambience** — on a scene the video model animates (`motion` / `layout: video`), add `"sound": "<what it
+    sounds like>"` (e.g. "deep rumbling roar of a giant planet's interior", "gentle waves and gulls") and the clip is
+    generated WITH its own matching sound, mixed quietly under the narrator. Use it on 1–2 atmospheric scenes
+    (space, ocean, storms, jungles), never on talky everyday scenes.
 - `cta`: a question that invites comments, ≤6 words on screen; `img` = index of a scene whose image to reuse.
   Use `"cta": null` if the last scene already ends the video.
 - `theme` should match the genre's default in genres.json unless the topic clearly wants another; pick an

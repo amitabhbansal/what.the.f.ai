@@ -68,6 +68,13 @@ Z-Image (`scripts/anim_assets.py`, cut-outs self-checked and redrawn), then goes
   final QA (black/frozen frames, silences, -14 LUFS loudness, length + the Art Director's look) shown on its
   Ready-to-post card and in runs.jsonl. Quality > speed: 30–60 min per reel is expected. Live per-reel progress:
   `factory/state/progress.json`.
+- Visual power-ups (`factory.gen_motion`, spec fields documented in BRAIN.md §3): `"transform"` → FLUX.2-klein edit of
+  the scene's own picture into its AFTER state + LTX clip anchored on both ends (`scripts/transform.py`, ~10 min);
+  `"map"` / `"chart"` / `"scale"` → D3 / HyperFrames motion-graphic clip as `NN.broll.mp4` (`scripts/infographic.py`,
+  ~1 min; scale cut-outs cached in `assets/gen/_scale/`); `"robot"` → the mascot edited into the photo as a 3D toy
+  (`transform.robot_in`, reference `assets/brand/robot.png`); every remaining still gets a depth-parallax camera move
+  (`scripts/parallax.py`, Depth Pro via mflux, `factory.PARALLAX`). Animated reels: the mascot lip-syncs with
+  phoneme visemes (`mascot.visemes`). Before/after demos: dashboard → From your admin → 🧪 Lab (`output/lab/compare/`).
 - Sleep: the worker holds a `caffeinate` no-sleep assertion while work is queued and during every heavy job; job
   timeouts and logged durations use awake time (`time.monotonic`), and a "💤 the Mac slept" event is logged when a job
   spans a sleep. Closing the MacBook lid still sleeps the Mac (macOS rule) — the factory then only crawls along in

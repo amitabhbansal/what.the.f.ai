@@ -669,6 +669,11 @@ def build(spec, proj):
              f"setpts={f:.4f}*PTS,fps=30,scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,format=yuv420p",
              "-c:v", "libx264", "-crf", "19", "-preset", "veryfast", "-movflags", "+faststart",
              str(pub / f"{clip.name[:2]}.broll.mp4")], proj)
+    for amb in pub.glob("[0-9][0-9].amb.wav"):
+        amb.unlink()
+    for amb in gen.glob("[0-9][0-9].amb.wav"):  # an AI clip's own ambience, only while that clip is still used
+        if any((gen / f"{amb.name[:2]}.{k}.mp4").exists() for k in ("clip", "broll")):
+            shutil.copy(amb, pub / amb.name)
     words = {v["frame"]: v["words"] for v in meta["voices"]}
     sbtxt = (proj / "STORYBOARD.md").read_text()
     durs = {int(m.group(1)): float(m.group(2)) for m in
@@ -764,6 +769,10 @@ def master(proj, src, dst, sfx=True, fps=30):
             cues.append(("impact1.wav", cuts[-2], 0.27))
         if cuts and (SFX / "ping.wav").exists():
             cues.append(("ping.wav", cuts[-1] + 0.25, 0.15))
+        for amb in sorted((proj / "public" / "img").glob("[0-9][0-9].amb.wav")):
+            i = int(amb.name[:2])
+            if i < len(starts):
+                cues.append((str(amb.resolve()), starts[i], 0.6))
         for n, (name, t, vol) in enumerate(cues, 1):
             inputs += ["-i", str(SFX / name)]
             filt.append(f"[{n}:a]volume={vol},adelay={int(t * 1000)}|{int(t * 1000)}[s{n}]")
