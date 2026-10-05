@@ -23,6 +23,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import factory as fx  # noqa: E402
+import publish as pub  # noqa: E402
+from publish import parse_caption_parts  # noqa: E402
 
 def _token():
     """Stable per-machine form token: survives dashboard restarts, so an open page keeps working."""
@@ -787,36 +789,42 @@ def render_genres():
     return '<div class="section-head"><div><h2>What we cover</h2><p>Genre mix, owner switches, and Instagram performance by category.</p></div></div>' + summary + ''.join(pillar_html) + ideas_html
 
 
-def parse_caption_parts(txt):
-    if not txt.exists():
-        return {"caption": "", "hashtags": "", "copy": "", "alt": "", "pinned": "", "body": ""}
-    body = txt.read_text(errors="replace").strip()
-    lines = body.splitlines()
-    hash_i = next((i for i, line in enumerate(lines) if line.lstrip().startswith("#")), None)
-    if hash_i is None:
-        stop_i = next((i for i, line in enumerate(lines) if line.startswith(("Sources:", "📌 Pin this comment", "Posting:", "Image credits:", "Alt text:"))), len(lines))
-        caption, hashtags = "\n".join(lines[:stop_i]).strip(), ""
-    else:
-        caption, hashtags = "\n".join(lines[:hash_i]).strip(), lines[hash_i].strip()
-    copy = (caption + ("\n\n" + hashtags if hashtags else "")).strip()
-    alt = pinned = ""
-    for i, line in enumerate(lines):
-        low = line.strip().lower()
-        if low == "alt text:" or low.startswith("alt text:"):
-            vals = [line.split(":", 1)[1].strip()] if ":" in line and line.split(":", 1)[1].strip() else []
-            for nxt in lines[i + 1:]:
-                if not nxt.strip(): break
-                vals.append(nxt.strip())
-            alt = "\n".join(vals).strip()
-        if "Pin this comment" in line:
-            vals = []
-            tail = line.split(":", 1)[1].strip() if ":" in line else ""  # "📌 Pin this comment after posting: <text>"
-            if tail: vals.append(tail)
-            for nxt in lines[i + 1:]:
-                if not nxt.strip(): break
-                vals.append(nxt.strip())
-            pinned = "\n".join(vals).strip()
-    return {"caption": caption, "hashtags": hashtags, "copy": copy, "alt": alt, "pinned": pinned, "body": body}
+def pid_alive(pid):
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def ig_post_html(slug, ins):
+    """Post-to-Instagram button or its live status."""
+    done = pub.published("reel").get(slug)
+    if done:
+        return f'<div class="ig-post ok">✅ Posted via dashboard · {safe_link(done["permalink"]) if done.get("permalink") else ""}</div>'
+    if ins:
+        return ""  # already on Instagram (posted by hand) — no button, avoids duplicate posts
+    st = pub.status(slug)
+    if st.get("state") == "posting" and pid_alive(st.get("pid")):
+        return f'<div class="ig-post busy">⏳ {E(st["msg"])}</div>'
+    err = f'<div class="ig-post warn">⚠️ Last try failed: {E(st.get("msg", "interrupted"))}</div>' if st.get("state") in ("error", "posting") else ""
+    return err + pform("post-reel", {"slug": slug}, "📤 Post to Instagram", "ig-btn",
+                       confirm=f"Post this reel to @what.the.f.ai now, with its caption, hashtags and cover? Remember to add the AI label in the app if it has AI clips.")
+
+
+def start_reel_post(slug):
+    if not next(fx.OUT.glob(f"*/{slug}.mp4"), None):
+        return False, "Reel file not found"
+    if slug in pub.published("reel"):
+        return False, "Already posted"
+    st = pub.status(slug)
+    if st.get("state") == "posting" and pid_alive(st.get("pid")):
+        return False, "Already posting — give it a minute"
+    log = (fx.ST / "publishing"); log.mkdir(parents=True, exist_ok=True)
+    with open(log / f"{slug}.log", "w") as fh:
+        subprocess.Popen([fx.PY, str(fx.ROOT / "scripts" / "publish.py"), "reel", slug], cwd=fx.ROOT,
+                         stdout=fh, stderr=subprocess.STDOUT, start_new_session=True)
+    return True, "Posting to Instagram… (about 1 minute — the card updates when it's live)"
 
 
 def finished_videos():
@@ -874,13 +882,13 @@ def library_items():
                        + (f"<ul>{items}</ul>" if items else "") + "</div>")
         else:
             qa_html = ""
-        out.append(f'<div class="card reel"><div class="poster">{poster_html}</div><div class="reel-body"><h3>{E(spec.get("title", slug))}</h3><div class="tiny muted">{kind_badge(reel_kind(spec, slug))} {E(slug)} · {E(v.parent.name)}</div>{qa_html}{top_badge}{metrics}<div class="caption-block small">{E(cap) if cap else "Caption missing."}</div><div class="hashtags">{hash_chips}</div><div class="copy-row"><button type="button" class="ghost" data-copy="{E(copy_text, quote=True)}" data-copy-label="Caption copied">Copy caption</button>{pinned_btn}{alt_btn}<a class="btn" href="{rel_media("out", v)}" download>Download</a></div>{car_html}<div class="actions"><a class="btn ghost" href="{rel_media("out", txt)}" target="_blank">Sources</a>' + pform("delete-reel", {"slug": slug}, "🗑 Delete", "no", confirm="Delete this reel and its working data? This cannot be undone.") + '</div></div></div>')
+        out.append(f'<div class="card reel"><div class="poster">{poster_html}</div><div class="reel-body"><h3>{E(spec.get("title", slug))}</h3><div class="tiny muted">{kind_badge(reel_kind(spec, slug))} {E(slug)} · {E(v.parent.name)}</div>{qa_html}{top_badge}{metrics}<div class="caption-block small">{E(cap) if cap else "Caption missing."}</div><div class="hashtags">{hash_chips}</div><div class="copy-row"><button type="button" class="ghost" data-copy="{E(copy_text, quote=True)}" data-copy-label="Caption copied">Copy caption</button>{pinned_btn}{alt_btn}<a class="btn" href="{rel_media("out", v)}" download>Download</a></div>{ig_post_html(slug, ins)}{car_html}<div class="actions"><a class="btn ghost" href="{rel_media("out", txt)}" target="_blank">Sources</a>' + pform("delete-reel", {"slug": slug}, "🗑 Delete", "no", confirm="Delete this reel and its working data? This cannot be undone.") + '</div></div></div>')
     return out
 
 
 def render_library():
     items = library_items()
-    return '<div class="section-head"><div><h2>Ready to post</h2><p>Finished reels for manual posting. Captions are visible and copy exactly with hashtags.</p></div></div>' + (f'<div class="library-grid">{"".join(items[:60])}</div>' if items else '<div class="empty">No rendered reels yet. Finished reels will appear here with caption, download and carousel buttons.</div>')
+    return '<div class="section-head"><div><h2>Ready to post</h2><p>Finished reels — 📤 posts straight to Instagram, or copy and post by hand. Captions are visible and copy exactly with hashtags.</p></div></div>' + (f'<div class="library-grid">{"".join(items[:60])}</div>' if items else '<div class="empty">No rendered reels yet. Finished reels will appear here with caption, download and carousel buttons.</div>')
 
 
 def render_analytics():
@@ -1117,6 +1125,7 @@ NAV_FIX = """
 .carousel-slide.on{display:grid!important}
 .carousel-arrow[disabled]{opacity:.3;cursor:default}
 .qa{margin:8px 0;padding:8px 10px;border-radius:12px;font-size:12.5px;border:1px solid var(--line)}.qa ul{margin:6px 0 0;padding-left:18px}
+.ig-btn{background:linear-gradient(90deg,#f58529,#dd2a7b 50%,#8134af);color:#fff;border:0}.ig-post{margin:8px 0;padding:8px 10px;border-radius:12px;font-size:12.5px;border:1px solid var(--line)}.ig-post.ok{background:rgba(119,227,155,.08);border-color:rgba(119,227,155,.35)}.ig-post.busy{background:rgba(120,170,255,.08);border-color:rgba(120,170,255,.4)}.ig-post.warn{background:rgba(255,184,107,.09);border-color:rgba(255,184,107,.45)}
 .qa.ok{background:rgba(119,227,155,.08);border-color:rgba(119,227,155,.35)}.qa.warn{background:rgba(255,184,107,.09);border-color:rgba(255,184,107,.45)}
 .top-performer{margin:8px 0;padding:8px 10px;border:1px solid rgba(255,212,0,.45);background:rgba(255,212,0,.11);border-radius:12px;color:#fff2a1;font-size:12px;font-weight:950}
 .genre-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:16px}.genre-help,.genre-stat{background:rgba(0,0,0,.18);border:1px solid var(--line);border-radius:16px;padding:12px}.genre-help{display:flex;align-items:center;color:#dbe5f5;font-weight:850}.genre-stat b{display:block;font-size:18px;line-height:1.15}.genre-stat span{display:block;color:var(--muted);font-size:11px;font-weight:850;text-transform:uppercase;letter-spacing:.05em;margin-top:3px}.pillar-card{margin-bottom:16px}.pillar-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px}.pillar-head h3{margin:0}.genre-list{display:grid;gap:10px}.genre-row{display:grid;grid-template-columns:minmax(180px,1fr) minmax(360px,1.5fr) auto;gap:12px;align-items:center;padding:12px;border:1px solid var(--line);background:rgba(255,255,255,.032);border-radius:16px}.genre-row.off{opacity:.62;filter:grayscale(.45)}.genre-title{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.genre-title h3{margin:0}.genre-examples{margin-top:5px;color:var(--muted);font-size:12.5px}.genre-note{margin-top:6px;color:#ffd18b;font-size:12px;font-weight:900}.genre-metrics{display:grid;grid-template-columns:repeat(3,minmax(94px,1fr));gap:8px}.genre-metrics .genre-stat{padding:8px;border-radius:12px}.genre-metrics .genre-stat b{font-size:15px}.genre-switch form{display:flex}.toggle.on{background:linear-gradient(135deg,#86f7a9,#38d983);color:#07110b;border-color:#a3ffbd}.toggle.off{background:rgba(255,255,255,.04);color:#a9b4c7}.genre-idea .robot-take{margin:10px 0}.decided-genres{margin-top:14px}.decided-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-top:1px solid var(--line)}.fmt-line{margin:8px 0 6px;font-size:13px;line-height:1.5}.badge.kind{font-weight:900}.badge.kind-footage{border-color:rgba(110,190,255,.45);color:#cfe8ff;background:rgba(110,190,255,.12)}.badge.kind-animated{border-color:rgba(255,170,90,.5);color:#ffe0bf;background:rgba(255,170,90,.13)}.badge.good{border-color:rgba(119,227,155,.35);color:#bcf8cf;background:rgba(119,227,155,.09)}
@@ -1400,6 +1409,8 @@ class H(BaseHTTPRequestHandler):
                     ok, msg = fx.decide_genre_idea(g("id"), g("decision") == "approve")
             elif action == "make-carousel":
                 ok, msg = fx.make_carousel(slug)
+            elif action == "post-reel":
+                ok, msg = start_reel_post(slug)
             elif action == "delete-reel":
                 deleted = 0
                 for v in fx.OUT.glob(f"*/{slug}.mp4"):

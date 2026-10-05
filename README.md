@@ -122,6 +122,7 @@ Lets the Strategist learn from real watch-time. The account must be a **Creator/
 | Approve new ideas | Dashboard → *Ideas* → ✅ Approve / ✏️ Change / 🚫 Decline |
 | Check images (only when asked) | Dashboard → *Review* — pick another image, regenerate, or approve |
 | Post a reel | Dashboard → *Library* → **Copy caption** → upload the `.mp4` + `.cover.jpg` from `output/factory/<date>/` to Instagram, paste the caption, then **Copy pinned** and pin it as the first comment |
+| Post a reel to Instagram | Ready to post → **📤 Post to Instagram** (confirm) → posts with caption, hashtags, cover and the pinned-comment text as first comment in ~1 min; the card then links to the post. Pin the comment and add the AI label in the app. Hidden for reels already on Instagram |
 | Make / post a carousel | Ready to post → **🎠 Make carousel** (best for ⭐ top performers) → download slides + **Copy carousel caption**, or ask Copilot "post the carousel for <reel>" (it publishes via the API after a dry run) |
 | Choose topics | 🎯 **Genres** — see reels made + analytics per genre, switch genres ON/OFF, approve new genre ideas |
 | Is anything broken? | Dashboard → *Health* (alerts, timings, sources, errors) or `.venv/bin/python scripts/factory.py health` |

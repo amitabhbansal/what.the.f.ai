@@ -1,4 +1,4 @@
-"""Instagram analytics → the brain learns what keeps people watching (read-only; posting stays manual).
+"""Instagram analytics → the brain learns what keeps people watching (read-only; posting lives in publish.py).
 
 Setup (once):  .venv/bin/python scripts/insights.py setup <ACCESS_TOKEN>
    Preferred: an "Instagram API with Instagram Login" token (starts with IG…, scopes instagram_business_basic +
@@ -195,7 +195,16 @@ def sync():
                  limit=50).get("data", [])
     captions, hist = _factory_videos()
     data = json.loads(DATA.read_text()) if DATA.exists() else {}
-    known = {d.get("media_id"): s for s, d in data.items() if not s.startswith("ig-")}
+    known = {d.get("media_id"): s.removesuffix(".carousel") for s, d in data.items() if not s.startswith("ig-")}
+    for s in [s for s in data if s.endswith(".carousel")]:  # a reel matched via its carousel caption is the reel
+        data.setdefault(s.removesuffix(".carousel"), data.pop(s))
+    try:  # reels posted from the dashboard are matched exactly
+        for line in (ST / "published.jsonl").read_text().splitlines():
+            r = json.loads(line)
+            if r.get("type") == "reel" and r.get("media_id"):
+                known[r["media_id"]] = r["slug"]
+    except (OSError, ValueError):
+        pass
     hashes = None
     n = 0
     for m in media:
@@ -206,7 +215,7 @@ def sync():
         if not slug and m.get("thumbnail_url"):
             hashes = hashes if hashes is not None else _video_hashes()
             slug = _match_thumb(m["thumbnail_url"], hashes)
-        slug = slug or f"ig-{m['id']}"
+        slug = (slug or f"ig-{m['id']}").removesuffix(".carousel")
         if not slug.startswith("ig-"):
             data.pop(f"ig-{m['id']}", None)
         met = _metrics(m["id"])

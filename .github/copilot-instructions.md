@@ -109,8 +109,10 @@ new well-researched suggestions with an honest `my_take`.
 The Instagram token can publish (quota 100/day). Never post on your own initiative. When the owner asks to post a
 carousel: `.venv/bin/python scripts/publish.py carousel <slug> --dry-run` first, then without `--dry-run`. Slides
 are hosted briefly in the public repo `amitabhbansal/wtf-media` and deleted after Instagram copies them. Records go
-to `factory/state/published.jsonl`. Reels are posted by the owner by hand (YouTube cross-posting: later — reels
-can be re-downloaded from Instagram via the API `media_url` field + caption).
+to `factory/state/published.jsonl`. Reels: the owner clicks **📤 Post to Instagram** on a Ready-to-post card (runs
+`scripts/publish.py reel <slug>` in the background: caption + hashtags + cover, pinned-comment text as first comment;
+status in `factory/state/publishing/<slug>.json`). Same rule: never trigger it yourself unless asked. The API can't
+set the "AI info" label or pin comments — the owner does those in the app.
 
 ## Genres
 
