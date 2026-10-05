@@ -1161,14 +1161,18 @@ def save_roadmap_vote(item_id, vote, note):
     fx.log(f"🧭 roadmap vote {item_id}: {vote}"); return True, "Roadmap vote saved"
 
 def render_lab():
-    """Before → after demos of new capabilities (output/lab/compare/lab.json: [{title, what, video}])."""
+    """Before → after demos of new capabilities (output/lab/compare/lab.json: [{title, what, video?, img?, audio?: [{label, file}]}])."""
     try:
         rows = json.loads((LAB / "compare" / "lab.json").read_text())
     except (OSError, ValueError):
         return ""
     cards = "".join('<div class="card lab-card">'
                     + (f'<video controls playsinline preload="metadata" src="/lab/compare/{E(r["video"], quote=True)}"></video>' if r.get("video") else "")
-                    + f'<h3>{E(r.get("title", ""))}</h3><p class="tiny muted">{E(r.get("what", ""))}</p></div>' for r in rows)
+                    + (f'<img style="width:100%;border-radius:10px" loading="lazy" src="/lab/compare/{E(r["img"], quote=True)}" alt="">' if r.get("img") else "")
+                    + f'<h3>{E(r.get("title", ""))}</h3><p class="tiny muted">{E(r.get("what", ""))}</p>'
+                    + "".join(f'<p class="tiny"><b>{E(a.get("label", ""))}</b><br><audio controls preload="none" style="width:100%" '
+                              f'src="/lab/compare/{E(a.get("file", ""), quote=True)}"></audio></p>' for a in r.get("audio") or [])
+                    + '</div>' for r in rows)
     return (f'<div class="roadmap-head"><div><h2>🧪 Lab — new visual upgrades</h2><p>Each video: BEFORE (how reels look today) vs '
             f'AFTER (the new capability). These are now built into the factory.</p></div></div><div class="grid cards lab-grid">{cards}</div>')
 

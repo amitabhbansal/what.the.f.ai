@@ -1,0 +1,338 @@
+{
+  "success": {
+    "v": 2,
+    "license": "CC-BY 4.0",
+    "data": [
+      {
+        "int_id": 421,
+        "name": "Quaternary",
+        "abbrev": "Q",
+        "t_age": 0,
+        "b_age": 2.58,
+        "int_type": "period",
+        "color": "#F9F97F",
+        "timescales": [
+          {
+            "timescale_id": 3,
+            "name": "international periods"
+          }
+        ]
+      },
+      {
+        "int_id": 2,
+        "name": "Neogene",
+        "abbrev": "Ng",
+        "t_age": 2.58,
+        "b_age": 23.04,
+        "int_type": "period",
+        "color": "#FFE619",
+        "timescales": [
+          {
+            "timescale_id": 3,
+            "name": "international periods"
+          }
+        ]
+      },
+      {
+        "int_id": 20,
+        "name": "Paleogene",
+        "abbrev": "Pg",
+        "t_age": 23.04,
+        "b_age": 66,
+        "int_type": "period",
+        "color": "#FD9A52",
+        "timescales": [
+          {
+            "timescale_id": 3,
+            "name": "international periods"
+          }
+        ]
+      },
+      {
+        "int_id": 33,
+        "name": "Cretaceous",
+        "abbrev": "K",
+        "t_age": 66,
+        "b_age": 143.1,
+        "int_type": "period",
+        "color": "#7FC64E",
+        "timescales": [
+          {
+            "timescale_id": 3,
+            "name": "international periods"
+          }
+        ]
+      },
+      {
+        "int_id": 48,
+        "name": "Jurassic",
+        "abbrev": "J",
+        "t_age": 143.1,
+        "b_age": 201.4,
+        "int_type": "period",
+        "color": "#34B2C9",
+        "timescales": [
+          {
+            "timescale_id": 3,
+            "name": "international periods"
+          }
+        ]
+      },
+      {
+        "int_id": 63,
+        "name": "Triassic",
+        "abbrev": "Tr",
+        "t_age": 201.4,
+        "b_age": 251.902,
+        "int_type": "period",
+        "color": "#812B92",
+        "timescales": [
+          {
+            "timescale_id": 3,
+            "name": "international periods"
+          }
+        ]
+      },
+      {
+        "int_id": 75,
+        "name": "Permian",
+        "abbrev": "P",
+        "t_age": 251.902,
+        "b_age": 298.9,
+        "int_type": "period",
+        "color": "#F04028",
+        "timescales": [
+          {
+            "timescale_id": 3,
+            "name": "international periods"
+          }
+        ]
+      },
+      {
+        "int_id": 84,
+        "name": "Carboniferous",
+        "abbrev": "C",
+        "t_age": 298.9,
+        "b_age": 358.86,
+        "int_type": "period",
+        "color": "#67A599",
+        "timescales": [
+          {
+            "timescale_id": 3,
+            "name": "international periods"
+          }
+        ]
+      },
+      {
+        "int_id": 94,
+        "name": "Devonian",
+        "abbrev": "D",
+        "t_age": 358.86,
+        "b_age": 419.62,
+        "int_type": "period",
+        "color": "#CB8C37",
+        "timescales": [
+          {
+            "timescale_id": 3,
+            "name": "international periods"
+          }
+        ]
+      },
+      {
+        "int_id": 105,
+        "name": "Silurian",
+        "abbrev": "S",
+        "t_age": 419.62,
+        "b_age": 443.1,
+        "int_type": "period",
+        "color": "#B3E1B6",
+        "timescales": [
+          {
+            "timescale_id": 3,
+            "name": "international periods"
+          }
+        ]
+      },
+      {
+        "int_id": 112,
+        "name": "Ordovician",
+        "abbrev": "O",
+        "t_age": 443.1,
+        "b_age": 486.85,
+        "int_type": "period",
+        "color": "#009270",
+        "timescales": [
+          {
+            "timescale_id": 3,
+            "name": "international periods"
+          }
+        ]
+      },
+      {
+        "int_id": 122,
+        "name": "Cambrian",
+        "abbrev": "Cm",
+        "t_age": 486.85,
+        "b_age": 538.8,
+        "int_type": "period",
+        "color": "#7FA056",
+        "timescales": [
+          {
+            "timescale_id": 3,
+            "name": "international periods"
+          }
+        ]
+      },
+      {
+        "int_id": 263,
+        "name": "Ediacaran",
+        "abbrev": "E",
+        "t_age": 538.8,
+        "b_age": 635,
+        "int_type": "period",
+        "color": "#FED96A",
+        "timescales": [
+          {
+            "timescale_id": 3,
+            "name": "international periods"
+          }
+        ]
+      },
+      {
+        "int_id": 264,
+        "name": "Cryogenian",
+        "abbrev": "Cr",
+        "t_age": 635,
+        "b_age": 720,
+        "int_type": "period",
+        "color": "#FECC5C",
+        "timescales": [
+          {
+            "timescale_id": 3,
+            "name": "international periods"
+          }
+        ]
+      },
+      {
+        "int_id": 265,
+        "name": "Tonian",
+        "abbrev": "T",
+        "t_age": 720,
+        "b_age": 1000,
+        "int_type": "period",
+        "color": "#FEBF4E",
+        "timescales": [
+          {
+            "timescale_id": 3,
+            "name": "international periods"
+          }
+        ]
+      },
+      {
+        "int_id": 266,
+        "name": "Stenian",
+        "abbrev": "St",
+        "t_age": 1000,
+        "b_age": 1200,
+        "int_type": "period",
+        "color": "#FED99A",
+        "timescales": [
+          {
+            "timescale_id": 3,
+            "name": "international periods"
+          }
+        ]
+      },
+      {
+        "int_id": 267,
+        "name": "Ectasian",
+        "abbrev": "Ec",
+        "t_age": 1200,
+        "b_age": 1400,
+        "int_type": "period",
+        "color": "#F3CC8A",
+        "timescales": [
+          {
+            "timescale_id": 3,
+            "name": "international periods"
+          }
+        ]
+      },
+      {
+        "int_id": 268,
+        "name": "Calymmian",
+        "abbrev": "Ca",
+        "t_age": 1400,
+        "b_age": 1600,
+        "int_type": "period",
+        "color": "#FDC07A",
+        "timescales": [
+          {
+            "timescale_id": 3,
+            "name": "international periods"
+          }
+        ]
+      },
+      {
+        "int_id": 269,
+        "name": "Statherian",
+        "abbrev": "St",
+        "t_age": 1600,
+        "b_age": 1800,
+        "int_type": "period",
+        "color": "#F875A7",
+        "timescales": [
+          {
+            "timescale_id": 3,
+            "name": "international periods"
+          }
+        ]
+      },
+      {
+        "int_id": 270,
+        "name": "Orosirian",
+        "abbrev": "Or",
+        "t_age": 1800,
+        "b_age": 2050,
+        "int_type": "period",
+        "color": "#F76898",
+        "timescales": [
+          {
+            "timescale_id": 3,
+            "name": "international periods"
+          }
+        ]
+      },
+      {
+        "int_id": 271,
+        "name": "Rhyacian",
+        "abbrev": "R",
+        "t_age": 2050,
+        "b_age": 2300,
+        "int_type": "period",
+        "color": "#F75B89",
+        "timescales": [
+          {
+            "timescale_id": 3,
+            "name": "international periods"
+          }
+        ]
+      },
+      {
+        "int_id": 272,
+        "name": "Siderian",
+        "abbrev": "Sd",
+        "t_age": 2300,
+        "b_age": 2500,
+        "int_type": "period",
+        "color": "#F74F7C",
+        "timescales": [
+          {
+            "timescale_id": 3,
+            "name": "international periods"
+          }
+        ]
+      }
+    ]
+  }
+}

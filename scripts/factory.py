@@ -256,6 +256,11 @@ def validate_spec(spec):
             for k in ("img", "motion", "broll", "stock", "layout"):
                 if s.get(k):
                     errs.append(f"scene {i}: animated reels draw everything from world.props — drop '{k}'")
+            r = s.get("real")
+            if r is not None and not (isinstance(r, dict) and 5 <= words(str(r.get("img", ""))) <= 40
+                                      and 3 <= words(str(r.get("to", ""))) <= 30):
+                errs.append(f"scene {i}: real needs {{'img': photoreal before-shot (5–40 words), 'to': the same shot "
+                            "after the change (3–30 words), optional 'motion', 'label'}")
         elif lay not in LAYOUTS:
             errs.append(f"scene {i}: unknown layout {lay}")
         if words(s.get("text", "")) > 6 or not s.get("text"):
@@ -276,7 +281,7 @@ def validate_spec(spec):
                            "side by side", "chart", "graph", "map of", "timeline") if s.get("img") and w in s["img"].lower()]
         if bad:
             errs.append(f"scene {i}: img prompt uses {bad} — FLUX can't draw diagrams/split layouts; show ONE concrete thing (use the scene's \"map\" / \"chart\" / \"scale\" field for those)")
-        if s.get("img") and "no text" not in s["img"].lower():
+        if s.get("img") and "no text" not in (s["img"] + " " + str(spec.get("art_style") or "")).lower():
             errs.append(f"scene {i}: img prompt must include 'no text'")
         if s.get("hi") and s["hi"].lower().strip("?.!,") not in s["text"].lower():
             errs.append(f"scene {i}: hi word must appear in text")
@@ -313,6 +318,10 @@ def validate_spec(spec):
                 errs.append(f"scene {i}: transform needs an img (the BEFORE picture)")
         if s.get("robot") and (anim or not s.get("img")):
             errs.append(f"scene {i}: robot (cameo in a photo) needs a footage-reel scene with an img")
+        if "cite" in s and not (isinstance(s["cite"], str) and 3 <= len(s["cite"]) <= 52):
+            errs.append(f'scene {i}: cite must be a short source tag (3–52 chars), e.g. "NASA · 2023" or "Valmiki Ramayana · Sundara Kanda 1"')
+        if s.get("robot") and spec.get("genre") == "mythology":
+            errs.append(f"scene {i}: no robot cameos in mythology reels (respect — the deity is never staged next to a gag)")
         if s.get("motion"):
             clips += 1
             if not s.get("img"):
@@ -321,6 +330,30 @@ def validate_spec(spec):
         total += words(spec["cta"].get("vo", ""))
         if words(spec["cta"].get("text", "")) > 6:
             errs.append("cta text must be ≤6 words")
+    if spec.get("art_style") is not None and not (isinstance(spec["art_style"], str) and 3 <= words(spec["art_style"]) <= 20):
+        errs.append("art_style must be a 3–20 word style phrase appended to every AI image prompt")
+    if spec.get("art_rules") is not None and not (isinstance(spec["art_rules"], str) and 5 <= words(spec["art_rules"]) <= 60):
+        errs.append("art_rules must be 5–60 words of depiction rules the Art Director enforces")
+    if spec.get("genre") == "mythology" and not spec.get("art_rules"):
+        errs.append("mythology reels need art_rules (the deity's iconography, so wrong-looking takes are rejected)")
+    ac = spec.get("art_check")
+    if ac is not None and not (isinstance(ac, dict) and isinstance(ac.get("when"), str) and isinstance(ac.get("ask"), str)
+                               and isinstance(ac.get("options"), list) and len(ac["options"]) >= 2
+                               and isinstance(ac.get("pass"), list) and ac["pass"] and set(ac["pass"]) <= set(ac["options"])):
+        errs.append('art_check must be {"when": word in img, "ask": question, "options": [≥2 answers], "pass": [ok answers]}')
+    say = spec.get("say")
+    if say is not None and not (isinstance(say, dict) and all(isinstance(k, str) and isinstance(v, str) and k and v
+                                                               for k, v in say.items())):
+        errs.append('say must map script words to spoken respellings, e.g. {"Chiranjeevi": "Chirun-jeevee"}')
+    if spec.get("music_lyrics") is not None and not (isinstance(spec["music_lyrics"], str)
+                                                     and 10 <= len(spec["music_lyrics"]) <= 1200):
+        errs.append("music_lyrics must be 10–1200 chars of public-domain verses ([verse]/[chorus] tags allowed)")
+    if spec.get("music_lang") is not None and spec["music_lang"] not in ("hi", "sa", "en", "ta", "te", "bn", "mr"):
+        errs.append("music_lang must be a language code like hi / en")
+    if spec.get("genre") == "mythology":
+        uncited = [i for i, s_ in enumerate(sc) if s_.get("vo", "").strip() and not s_.get("cite")]
+        if len(uncited) > 1:
+            errs.append(f"mythology: every claim scene needs a cite (scripture · book/chapter); missing on scenes {uncited}")
     if not (55 <= total <= 110):
         errs.append(f"total voiceover must be 55–110 words for a 25–40 s video (got {total})")
     vids = [i for i, s in enumerate(sc) if s.get("layout") == "video"]
@@ -672,7 +705,9 @@ def redo_scene(spec, i, why):
 AI_VARIANTS = len(IMAGE_MODELS)  # one take per image model; the Art Director picks
 
 
-def add_ai_candidate(slug, i, prompt, seed):
+def add_ai_candidate(slug, i, prompt, seed, style=None):
+    if style and style.lower() not in prompt.lower():  # spec "art_style": one consistent look across a series
+        prompt = f"{prompt.rstrip(' .')}, {style}"
     cd = gen_dir(slug) / "cand"
     cd.mkdir(parents=True, exist_ok=True)
     t = time.monotonic()
@@ -778,7 +813,8 @@ def _score_new(spec, i):
             c.pop("judge_errors", None)
             changed = True
             continue
-        v = agents.judge(path, spec["scenes"][i], spec["title"], kind="video" if c["kind"] == "video" else "image")
+        v = agents.judge(path, spec["scenes"][i], spec["title"], kind="video" if c["kind"] == "video" else "image",
+                         rules=spec.get("art_rules"), check=spec.get("art_check"))
         if v.get("score") is None:
             c["judge_errors"] = c.get("judge_errors", 0) + 1
             c.pop("score", None)
@@ -845,12 +881,12 @@ def direct_scene(spec, i):
         if sc.get("img") and (not agent and not cands(slug, i) or agent and best()[1] < agents.GOOD_ENOUGH + 1) \
                 and not any(c["kind"] == "ai" for c in cands(slug, i)):
             log(f"  🎨 {slug}/{'%02d' % i}: no good real image — AI as last resort")
-            add_ai_candidate(slug, i, sc["img"], 7 + i)
+            add_ai_candidate(slug, i, sc["img"], 7 + i, spec.get("art_style"))
             judge()
     # 2) concepts: AI first, stock as an alternative, Fixer retries
     else:
         if sc.get("img") and not any(c["kind"] == "ai" for c in cands(slug, i)):
-            add_ai_candidate(slug, i, sc["img"], 7 + i)
+            add_ai_candidate(slug, i, sc["img"], 7 + i, spec.get("art_style"))
         judge()
         if agent and not good() and query:
             add_stock_candidates(slug, i, query, n=3)
@@ -859,7 +895,7 @@ def direct_scene(spec, i):
             fix = agents.rethink(sc, spec["title"], _attempts(slug, i))
             if fix:
                 log(f"  🔧 {slug}/{'%02d' % i}: simpler prompt “{fix['ai_prompt'][:60]}…”")
-                add_ai_candidate(slug, i, fix["ai_prompt"], 100 + 10 * i)
+                add_ai_candidate(slug, i, fix["ai_prompt"], 100 + 10 * i, spec.get("art_style"))
                 judge()
     # stock footage: forced video scenes + every real scene (real motion beats a still with a slow zoom)
     video_id = None
@@ -1059,18 +1095,29 @@ def gen_music(spec):
         progress(slug, "build", 0, 1, "🎵 composing an original score")
         raw = gen_dir(slug) / "score.raw.wav"
         raw.parent.mkdir(parents=True, exist_ok=True)
-        caption = (f"{spec.get('music', 'curious documentary underscore')}, instrumental background score under a "
-                   "narrated short documentary, steady and unobtrusive, no vocals")
+        lyrics = (spec.get("music_lyrics") or "").strip()
+        if lyrics:  # sung bed (e.g. a chant of public-domain verses) — kept low under the narrator
+            caption = f"{spec.get('music', 'devotional chant')}, soft distant chorus, steady background bed under narration"
+        else:
+            caption = (f"{spec.get('music', 'curious documentary underscore')}, instrumental background score under a "
+                       "narrated short documentary, steady and unobtrusive, no vocals")
+        cmd = [str(ACE / ".venv" / "bin" / "python"), str(ROOT / "scripts" / "ace_music.py"), str(raw), caption,
+               str(secs), str(sum(map(ord, slug)) % 100000)]
+        if lyrics:
+            (gen_dir(slug) / "lyrics.txt").write_text(lyrics + "\n")
+            cmd += [str(gen_dir(slug) / "lyrics.txt"), spec.get("music_lang", "hi")]
         t = time.monotonic()
         try:
-            run_heavy([str(ACE / ".venv" / "bin" / "python"), str(ROOT / "scripts" / "ace_music.py"), str(raw), caption,
-                       str(secs), str(sum(map(ord, slug)) % 100000)], timeout=900)
+            run_heavy(cmd, timeout=900)
             gaps = subprocess.run(["ffmpeg", "-nostats", "-i", str(raw), "-af", "silencedetect=n=-45dB:d=1.2", "-f", "null",
                                    "-"], capture_output=True, text=True, timeout=120).stderr
             ends = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", gaps)]
             if any(e < secs - 3 for e in ends):
                 raise RuntimeError("score has a dropout")
-            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(raw), "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(raw), "-af",
+                            # a sung bed sits 4 dB lower and is carved around the voice band so words stay clear
+                            ("highpass=f=90,equalizer=f=2500:t=q:w=1.2:g=-5,loudnorm=I=-18:TP=-1.5:LRA=11" if lyrics
+                             else "loudnorm=I=-14:TP=-1.5:LRA=11"),
                             "-ar", "44100", "-b:a", "192k", str(cache)], check=True, timeout=300)
         except InterruptedError:
             raise
@@ -1121,7 +1168,8 @@ def gen_motion(spec):
     don't get warped). Every AI clip is judged; a distorted / off-topic one is dropped and the still is used."""
     import agents
     if spec.get("world"):
-        return  # animated reels: the composition itself moves
+        real_cutaways(spec)  # the composition itself moves; only REAL LIFE cutaways need a clip
+        return
     slug = spec["slug"]
     gen = gen_dir(slug)
     ch = choices(slug)
@@ -1215,7 +1263,8 @@ def gen_motion(spec):
             log(f"  AI clip FAILED {slug}/{'%02d' % i} (still used): {str(e)[-200:]}")
             out.unlink(missing_ok=True)
             continue
-        verdict = agents.judge(out, sc, spec["title"], kind="video") if agents.available() else {"score": None}
+        verdict = agents.judge(out, sc, spec["title"], kind="video", rules=spec.get("art_rules"),
+                               check=spec.get("art_check")) if agents.available() else {"score": None}
         intact = agents.clip_intact(out) if agents.available() and not sc.get("transform") else {"ok": True}
         if not intact["ok"]:  # e.g. the subject dissolves into sparks by the last frame
             verdict = {"score": 2, "reason": f"falls apart by the end: {intact.get('reason', '')}"}
@@ -1233,7 +1282,51 @@ def gen_motion(spec):
     log(f"  🎥 {slug}: {len(moving)}/{len(scenes)} scenes move")
 
 
-INFO_KINDS = ("map", "chart", "scale")
+INFO_KINDS = ("map", "chart", "scale", "timeline")
+
+
+def real_cutaways(spec):
+    """Animated reels: a scene with "real" cuts to the actual thing on camera — a photoreal Z-Image still, FLUX.2-klein
+    edits it into its after state, LTX morphs between the two (one continuous time-lapse) → NN.png + NN.broll.mp4,
+    shown full screen with a REAL LIFE tag. Judged like any AI clip; on any failure the drawn scene stays."""
+    import agents, anim_assets, transform
+    slug, gen = spec["slug"], gen_dir(spec["slug"])
+    todo = [i for i, sc in enumerate(spec["scenes"]) if sc.get("real")]
+    if not todo or not ltx_ready():
+        return
+    anim_assets.MANUAL["on"] = False
+    for k, i in enumerate(todo):
+        sc, r = spec["scenes"][i], spec["scenes"][i]["real"]
+        img, out = gen / ("%02d.png" % i), gen / ("%02d.broll.mp4" % i)
+        if _fresh(out, img):
+            enhance_clip(out)  # no-op once sharpened
+            continue
+        t = time.monotonic()
+        try:
+            progress(slug, "clips", k, len(todo), f"📷 scene {i + 1}: real-life cutaway — photographing the BEFORE shot")
+            if not img.exists():
+                anim_assets.zimage(f"{r['img']}. Photorealistic macro food photography, natural window light, shallow depth "
+                                   "of field, vertical framing, no text, no people", img, 720, 1280, 11 + i)
+            after = gen / "src" / ("%02d.after.png" % i)
+            after.parent.mkdir(exist_ok=True)
+            if not (after.exists() and after.stat().st_mtime > img.stat().st_mtime):
+                progress(slug, "clips", k, len(todo), f"🔁 scene {i + 1}: drawing the AFTER state — “{r['to'][:60]}”")
+                transform.edit(img, r["to"], after)
+            progress(slug, "clips", k, len(todo), f"🔁 scene {i + 1}: real-life time-lapse (~8-10 min)")
+            transform.morph(img, after, r.get("motion") or r["to"], out)
+        except RuntimeError as e:
+            log(f"  real cutaway FAILED {slug}/{'%02d' % i} (drawn scene used): {str(e)[-200:]}")
+            out.unlink(missing_ok=True)
+            img.unlink(missing_ok=True)
+            continue
+        verdict = agents.judge(out, dict(sc, text=sc.get("text"), img=r["img"]), spec["title"], kind="video")
+        if verdict.get("score") is not None and verdict["score"] < agents.GOOD_ENOUGH:
+            log(f"  real cutaway {slug}/{'%02d' % i} rejected ({verdict['score']}/10: {verdict.get('reason', '')}) — drawn scene used")
+            out.unlink(missing_ok=True)
+            continue
+        enh = enhance_clip(out)
+        log(f"  📷 real cutaway {slug}/{'%02d' % i} {time.monotonic() - t:.0f}s ({verdict.get('score')}/10)"
+            + (" · smoothed + sharpened" if enh else ""))
 PARALLAX = True  # remaining still photos get a 2.5D depth camera move (never repaints the photo)
 
 
@@ -1256,7 +1349,7 @@ def scene_seconds(slug, i, default=4.0):
 
 
 def make_infographics(spec, gen, moving):
-    """Scenes with "map" / "chart" / "scale" → a motion-graphic clip (gen/NN.broll.mp4) rendered by HyperFrames."""
+    """Scenes with "map" / "chart" / "scale" / "timeline" → a motion-graphic clip (gen/NN.broll.mp4) rendered by HyperFrames."""
     import infographic
     slug = spec["slug"]
     for i, sc in enumerate(spec["scenes"]):

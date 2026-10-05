@@ -244,6 +244,12 @@ Writing rules (the validator enforces most of them):
     [lon, lat], "km": 2688}, "route": [[lon, lat], …], "highlight": ["Brazil"]}` → a globe that flies to the place
     and drops the pin / draws the route / lights the country. zoom 1 = whole globe, 3–6 = a region, 10+ = a city.
     Use for WHERE beats (places, migrations, voyages, borders, "only in X"). Coordinates must be real (look them up).
+    The globe is the real NASA Blue Marble satellite Earth (credited on screen) — it reads as "this is a real place";
+    `"style": "vector"` gives the old flat-colour globe if a reel's look wants it.
+  - **Timeline (deep time)** — `"timeline": {"events": [{"label": "First humans", "ago": 300000}, {"label":
+    "Titanoboa", "ago": 60e6}], "focus": "Titanoboa"}` → a ruler zooms out from TODAY through the years (geologic
+    periods coloured from Macrostrat) until the focus event lands. For WHEN beats that are hard to feel: fossils,
+    "older than the dinosaurs", "this tree was alive when…", ancient history. `ago` in years; 2–5 events, the focus last.
   - **Chart** — `"chart": {"bars": [{"label": "Hurricane", "value": 280}, …, {"label": "Neptune", "value": 2100}],
     "unit": "km/h", "log": false}` — 2–5 bars that grow one by one, punchline LAST. For "X is N times bigger/faster".
   - **Scale comparison** — `"scale": {"items": [{"label": "You", "m": 1.75, "draw": "an adult man standing"},
@@ -261,6 +267,13 @@ Writing rules (the validator enforces most of them):
     generated WITH its own matching sound, mixed quietly under the narrator. Owner-approved: give EVERY AI-animated
     scene a `sound` that fits what is on screen (space, ocean, storms, kitchens, crowds…). Skip it only where silence
     is the point.
+  - **Source tag ("receipt")** — `"cite": "NASA · 2023"` on a scene shows a small SOURCE pill under the headline
+    while that claim is spoken. Put one on the 2–4 scenes with the most surprising claims (agency/journal/book +
+    year or chapter, ≤52 chars). It is what makes viewers trust and share a fact; never invent a source — only cite
+    what the Researcher actually verified.
+  - **Pronunciation** — `"say": {"Chiranjeevi": "Chirun-jeevee"}` respells words for the narrator only (captions keep
+    the real spelling). Use it for non-English names (Sanskrit, Maori, Welsh, place names) that an English voice
+    would mangle; write the respelling the way an English reader would sound it out.
 - `cta`: a question that invites comments, ≤6 words on screen; `img` = index of a scene whose image to reuse.
   Use `"cta": null` if the last scene already ends the video.
 - `theme` should match the genre's default in genres.json unless the topic clearly wants another; pick an
@@ -268,6 +281,43 @@ Writing rules (the validator enforces most of them):
 - `music` is fed to the AI composer (ACE-Step), so write it like a music prompt matched to the story's arc, e.g.
   "cold slow ambient drone, deep strings, sparse piano, tense, 70 bpm". Still pick a `music_file` whose name matches
   the mood — it is the fallback bed.
+
+## 3a. Mythology reels (genre `mythology` — owner-requested series, starts with Hanuman ji)
+Goosebump facts about gods and heroes, told with devotion — the viewer must feel the reel was made by someone who
+respects and knows the stories, not by a machine.
+- **Frame every claim as scripture, not science:** "According to the Valmiki Ramayana…", "The Shiva Purana says…",
+  "Tulsidas wrote…". Never mock, "debunk" or turn a belief into a conspiracy. Where a verse is popularly read as
+  science (e.g. Hanuman Chalisa verse 18 and the Sun's distance) say it honestly: "many people believe this verse
+  describes…" — don't claim it as proven.
+- **Every claim scene has a `cite`** with book · chapter ("Valmiki Ramayana · Sundara Kanda 1", "Mahabharata ·
+  Vana Parva 146"); folk tradition is cited as such ("Folk tradition", "Hanumad Ramayana legend"). The validator
+  rejects mythology reels with more than one uncited scene.
+- **Series:** always "Part N" — `series_tag` "HANUMAN · PART 1" etc. Part 1 ends on the strongest open loop
+  ("…and that's not even his greatest feat. Part 2."). Make Part 2 within 48 h if Part 1 beats the median.
+- **Visuals:** AI paintings (`"visual": "concept"`, no `stock`/`broll`) in one consistent devotional style per series — put it ONCE in `"art_style"` (appended to every AI image prompt, so `img` stays short), e.g. "reverent cinematic
+  Indian devotional painting, warm saffron and gold light, Raja Ravi Varma realism". Get the iconography right:
+  Hanuman ji — orange/sindoor body, gada (mace), long tail, sacred thread, simple dhoti, anjali / kneeling before
+  Ram, whole mountain on one palm. Shiva — trishul, damru, crescent moon, Ganga in the hair, snake, blue throat.
+  Image models drift (tested 2026-10): ALWAYS write "monkey-faced" (vanara) for Hanuman ji — without it he gets a
+  human face; write "face clearly visible" when he carries something big (a mountain hid his whole head); write
+  "flying mid-air, body horizontal" for leaps (otherwise he stands on the water). Put the deity's iconography in the
+  spec's `"art_rules"` (required for mythology): the Art Director enforces it on every take and AI clip and rejects
+  a human face, a hidden face, extra limbs or wrong attributes. The vision model misses subtle iconography in a
+  general review, so ALSO add one focused multiple-choice `"art_check"` — asked of every scene whose `img` mentions
+  `when`, any answer outside `pass` hard-rejects the take, e.g. `{"when": "Hanuman", "ask": "Look only at the FACE of
+  the monkey-god figure (Hanuman). Is it a monkey face with a muzzle, an ordinary human face, or not visible?",
+  "options": ["monkey face with a muzzle", "human face", "face not visible"], "pass": ["monkey face with a muzzle"]}`.
+  Never: a robot cameo (validator blocks it), jokes or gags beside a deity, shoes near a deity, beef/alcohol,
+  wrong attributes (e.g. a trident for Hanuman), gore (the chest scene shows Ram and Sita inside, never wounds).
+  `map` works for journeys (Kishkindha → Lanka, Dronagiri → Lanka); `scale` for "a mountain on one palm".
+- **Music:** a sung devotional bed — `"music_lyrics"` with the PUBLIC-DOMAIN verses (Tulsidas' Hanuman Chalisa,
+  Sanskrit shlokas) in Devanagari with [verse]/[chorus] tags, `"music_lang": "hi"`, and `music` like "devotional
+  bhajan, soft male choir, tabla and harmonium, slow and reverent, 70 bpm". The AI sings its own rendition — never
+  use T-Series/Gulshan Kumar/Hariharan recordings (Content-ID claimed) and never copy a famous tune note-for-note.
+- **`say`** for every Sanskrit name the narrator might mangle (tested: Chiranjeevi → "Chirun-jeevee", Anjana →
+  "Unjunaa", Vayu → "Vaayu", Dronagiri → "Drohna-giri", Jambavan → "Jaam-baa-vaan", hanu → "Hunnu" — NOT "Huh-noo", heard as "he knew").
+- Caption: respectful, with 🙏 / 🚩, hashtags like #hanuman #jaishreeram #hindumythology #ramayana; pinned comment
+  asks which story they want in Part 2.
 
 ## 3b. Animated explainer reels (drawn world + robot mascot)
 
@@ -283,6 +333,13 @@ footage or photos that exist (Pexels/Pixabay/Wikimedia/LTX)?*
   reaction, physics forces, the brain, deep time — or it's a process/comparison that only makes sense as a diagram.
   Spec field `why_animated` (required, one sentence) says why footage can't show it; the validator rejects specs
   without it. If you can't write it honestly, make a live reel.
+**Real-life cutaway (proof shot).** When the *visible result* is real and filmable but the mechanism isn't (the apple
+browning, bread going stale, ice melting), give that one scene a `"real"` block — the viewer sees the actual thing,
+not just our drawing of it:
+`"real": {"img": "<photoreal BEFORE shot, 5–40 words>", "to": "<the same shot after the change>", "motion": "<time-lapse
+of …>", "label": "Real apple · time-lapse"}`. The worker photographs the before shot, edits it into its after state and
+morphs between them (~10 min); it plays full screen with a **REAL LIFE** chip. Keep the scene's normal template fields:
+they are the fallback if the clip is rejected. Max 1 per reel, on the scene whose line states the visible result.
 A mechanism topic usually ends up ~1 in 3 reels; the analytics report's "Format comparison" (skip, avg watch, shares,
 saves) then tells us whether to hunt for more of them.
 

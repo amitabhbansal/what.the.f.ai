@@ -312,8 +312,14 @@ def expand(spec, frames, meta=None, bot=True):
         meta = json.loads(mp.read_text())
     W = World(spec, meta, bot)
     prev = []
+    gen = ROOT / "assets" / "gen" / spec["slug"]
     for k, f in enumerate(frames):
         if f.get("anim"):
+            continue
+        real = f.get("real")
+        if real and (gen / ("%02d.broll.mp4" % f["idx"])).exists() and (gen / ("%02d.png" % f["idx"])).exists():
+            # real-life cutaway: the actual thing on camera (photoreal time-lapse), full screen, tagged REAL LIFE
+            f.update(layout="video", cite_tag="REAL LIFE", cite=real.get("label") or "what it really looks like")
             continue
         snap = copy.deepcopy((W.placed, W.used, W.cam))
         anim, gest, prev_focus = expand_scene(W, f, k, prev, f["layout"] == "cta")

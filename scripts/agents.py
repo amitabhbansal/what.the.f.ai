@@ -100,7 +100,7 @@ VIDEO_GLITCH = """ — in ANY of the 3 frames,
   including the subject dissolving, exploding into particles or morphing by the end"""
 
 
-def judge(path, scene, title, kind="image"):
+def judge(path, scene, title, kind="image", rules=None, check=None):
     """Score 0–10: does this image/clip clearly show what the voiceover says, and is it clean and good-looking?"""
     img = _thumb_b64(path, strip=kind == "video")
     if not img:
@@ -125,6 +125,8 @@ Look at the image carefully. First say in a few words what it actually shows (su
   labels on real objects, museum plaques) is NOT overlay text → false.
 - distorted_or_wrong_anatomy: true for AI glitches (melted faces, extra limbs, warped objects) or nonsense objects{VIDEO_GLITCH if kind == "video" else ""}.
 Give a short reason (max 15 words). Reply as JSON."""
+    if rules:  # spec "art_rules": e.g. iconography a devotional audience will notice instantly
+        prompt += f"\nThis video has strict depiction rules: {rules}\nIf the picture breaks any of them, set distorted_or_wrong_anatomy to true."
     r, err = None, ""
     for timeout in (420, 300):  # first call may include loading the model
         try:
@@ -142,8 +144,24 @@ Give a short reason (max 15 words). Reply as JSON."""
     # a −2.5 penalty still let 8/10 stamped stills pass (bakeoff judge_wm), so a watermark is a hard reject
     if r["has_overlay_text_or_watermark"]:
         score = min(score, 2.0)
-    return {"score": round(max(0.0, min(10.0, score)), 1), "reason": f'{r["subject_shown"][:60]} — {r["reason"][:90]}',
-            "detail": r}
+    reason = f'{r["subject_shown"][:60]} — {r["reason"][:90]}'
+    verdict = art_check(img, scene, check)
+    if verdict:  # one focused question beats general scoring for "is this depicted right" (2026-10 test: 6/6 vs 0/1)
+        score, reason = min(score, 2.0), f"breaks the depiction rule: {verdict}"
+    return {"score": round(max(0.0, min(10.0, score)), 1), "reason": reason, "detail": r}
+
+
+def art_check(img_b64, scene, check):
+    """Spec "art_check": {"when": "Hanuman", "ask": "...?", "options": [...], "pass": [...]}. Asked of every scene whose
+    img prompt mentions `when`. Returns the failing answer, or "" when it passes / doesn't apply / can't be asked."""
+    if not check or check.get("when", "").lower() not in (scene.get("img") or "").lower():
+        return ""
+    schema = {"type": "object", "properties": {"answer": {"type": "string", "enum": check["options"]}}, "required": ["answer"]}
+    try:
+        a = json.loads(_chat(check["ask"] + " Reply as JSON.", img_b64, schema, timeout=300))["answer"]
+    except Exception:
+        return ""
+    return "" if a in check["pass"] else a
 
 
 RETHINK_SCHEMA = {"type": "object", "properties": {

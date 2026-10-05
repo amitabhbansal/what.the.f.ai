@@ -154,6 +154,16 @@ def frame(spec, f, dur, cue, proj_dir, n_steps, step_no):
         js.append(f'tl.fromTo("#{P}-headcard .{P}-w", {{ opacity: 0, scale: 0.85 }}, {{ opacity: 1, scale: 1, duration: 0.28, ease: "power3.out", stagger: 0.05 }}, 0.1);')
     if has_hi:
         js.append(f'tl.fromTo(".{P}-hi", {{ scale: 1 }}, {{ keyframes: [{{ scale: 1.12, duration: 0.12 }}, {{ scale: 1, duration: 0.2 }}] }}, {max(cue, 0.4):.2f});')
+    if f.get("cite") and L != "cta":  # on-screen receipt: where this claim comes from
+        body.append(f'<div id="{P}-cite" style="position:absolute;left:{SAFE_LEFT}px;top:1072px;max-width:{W - SAFE_LEFT - SAFE_RIGHT}px;'
+                    f'display:flex;align-items:center;gap:12px;padding:9px 18px 9px 12px;border-radius:12px;'
+                    f'background:rgba(8,10,14,.72);border:2px solid {acc};font-weight:800;font-size:25px;letter-spacing:.01em;'
+                    f'color:#fff;box-shadow:0 6px 18px rgba(0,0,0,.45);white-space:nowrap;overflow:hidden">'
+                    f'<span style="flex:none;background:{acc};color:#0b0b0b;border-radius:7px;padding:3px 9px;font-size:19px;'
+                    f'font-weight:900;letter-spacing:.08em">{E(f.get("cite_tag") or "SOURCE")}</span><span style="overflow:hidden;text-overflow:ellipsis">'
+                    f'{E(f["cite"])}</span></div>')
+        js.append(f'tl.fromTo("#{P}-cite", {{ x: -40, opacity: 0 }}, {{ x: 0, opacity: 1, duration: 0.35, ease: "power3.out" }}, '
+                  f'{min(0.7, max(dur - 1.0, 0.2)):.2f});')
     return css, "\n      ".join(body), "".join(root_extra), js
 
 

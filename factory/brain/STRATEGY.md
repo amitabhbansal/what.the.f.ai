@@ -7,9 +7,12 @@ Profile (suggested): name **"WTF AI | Weird Facts"** · bio: "Weird facts that s
 Dug up by AI · new one daily 👇" · highlights: Start here · Animals · Space · History.
 
 ## Pillars (brand.json → genre rotation)
-- **50 % Weird animals / wild nature** — richest real footage, most shareable ("send this to someone").
-- **25 % Space & the universe** — NASA public-domain imagery, huge curiosity.
-- **25 % History mysteries & myths debunked** — great for series and "part 2".
+- **45 % Weird animals / wild nature** — richest real footage, most shareable ("send this to someone").
+- **20 % Space & the universe** — NASA public-domain imagery, huge curiosity.
+- **20 % History mysteries & myths debunked** — great for series and "part 2".
+- **15 % Mythology & gods** (added 2026-10, owner request) — goosebump facts from the scriptures, always a Part 1/2/3
+  series; devotional, sourced, never mocking (BRAIN.md §3a). India is the page's biggest potential audience and
+  devotional content is one of the most shared/saved categories there.
 - Wildcards (body, psychology, food science…) only when a topic is exceptionally strong.
 
 ## Every reel
@@ -33,6 +36,9 @@ Dug up by AI · new one daily 👇" · highlights: Start here · Animals · Spac
 - **"POV: history"** (genre pov-history): second person ("You're a sailor in 1519. Day 1…"), 5–7 vivid,
   sourced details of daily life, a route/location map, ends on the weird truth. Composite, unnamed characters only —
   never put words in a real person's mouth. Series tag "POV · HISTORY".
+- **"Hanuman · Part N"** (genre mythology, added 2026-10): Part 1 "The child who tried to eat the Sun", Part 2
+  the leap / Dronagiri / Bhima's tail / Panchamukhi, Part 3 the Hanumad Ramayana & the chest. Then Shiva, Krishna,
+  Karna, Ganesha, Durga. Sung public-domain Chalisa/shloka bed, every claim cited to its book.
 - When a reel beats the account median on shares/reach AND saves/reach → make a Part 2 within 48 h.
 
 ## Cadence & posting (manual, by the owner's human)

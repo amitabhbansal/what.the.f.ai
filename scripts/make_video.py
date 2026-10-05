@@ -9,6 +9,7 @@ Spec fields: slug, title, theme (pastel|editorial|warm|dark), accent, voice, spe
 (file stem in assets/music/norm), scenes[{text, vo, hi, img, layout, ...}], cta{text, vo, img} | null.
 Images are read from assets/gen/<slug>/NN.png (NN = scene index) or <src>.png for layout "letter"/"trio" refs.
 """
+import difflib
 import json, os, re, shutil, subprocess, sys, pathlib, html
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -69,6 +70,41 @@ def _norm(t):
     return re.sub(r"[^a-z0-9]+", "", t.lower())
 
 
+def speakable(text, say):
+    """Spoken-only respellings (spec "say": {"Chiranjeevi": "Chirun-jeevee"}) — captions keep the real spelling."""
+    for word, sound in (say or {}).items():
+        text = re.sub(rf"\b{re.escape(word)}\b", sound, text, flags=re.I)
+    return text
+
+
+def script_spelling(words, script):
+    """Whisper hears names its own way ("Jambavan" → "Gemma Vayne"); re-label the timed words with the script's
+    tokens so captions always show what we wrote. Mismatched spans share the heard span's time evenly."""
+    toks = script.split()
+    if not words or not toks:
+        return words
+    sm = difflib.SequenceMatcher(None, [_norm(w["text"]) for w in words], [_norm(t) for t in toks], autojunk=False)
+    if sm.ratio() < 0.5:
+        return words
+    out = []
+    for op, i1, i2, j1, j2 in sm.get_opcodes():
+        if op == "delete":
+            continue
+        if op == "equal":
+            out += [dict(words[i], text=toks[j]) for i, j in zip(range(i1, i2), range(j1, j2))]
+            continue
+        if i1 < i2:
+            t0, t1 = words[i1]["start"], words[i2 - 1]["end"]
+        else:  # script words Whisper skipped: squeeze them in right after the previous word
+            t0 = out[-1]["end"] if out else words[0]["start"]
+            t1 = words[i1]["start"] if i1 < len(words) else t0 + 0.2 * (j2 - j1)
+            t1 = max(t1, t0 + 0.05 * (j2 - j1))
+        step = (t1 - t0) / (j2 - j1)
+        for k, j in enumerate(range(j1, j2)):
+            out.append({"text": toks[j], "start": round(t0 + k * step, 3), "end": round(t0 + (k + 1) * step, 3)})
+    return [dict(w, id=f"w{i}") for i, w in enumerate(out)]
+
+
 def _transcribe(wav, proj):
     """Whisper word timings for one line — same engine + model the media-use voice pipeline uses."""
     td = proj / ".transcribe"
@@ -87,7 +123,6 @@ def signature_voice(spec, proj, fr, meta):
     All-or-nothing: if any line can't be cloned cleanly (Whisper must hear the script), the Kokoro take stays."""
     if spec.get("voice_engine", "kokoro") != "signature" or not (SIGNATURE.exists() and MLX_PY.exists()):
         return False
-    import difflib
     tmp = proj / ".sig"
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir()
@@ -97,7 +132,8 @@ def signature_voice(spec, proj, fr, meta):
         for temp in (0.7, 0.5):  # one retry at a calmer temperature for lines Whisper didn't recognise
             if not todo:
                 break
-            job = {"ref": str(SIGNATURE), "lines": [{"text": t, "out": str(tmp / f"raw{n:02d}.wav"), "temperature": temp}
+            job = {"ref": str(SIGNATURE), "lines": [{"text": speakable(t, spec.get("say")), "out": str(tmp / f"raw{n:02d}.wav"),
+                                                     "temperature": temp}
                                                      for n, t in todo.items()]}
             (tmp / "job.json").write_text(json.dumps(job))
             r = subprocess.run([str(MLX_PY), str(ROOT / "scripts" / "voice_clone.py"), str(tmp / "job.json")],
@@ -114,7 +150,7 @@ def signature_voice(spec, proj, fr, meta):
                      "-ar", "24000", "-ac", "1", str(wav)], proj)
                 words = _transcribe(wav, proj)
                 heard = " ".join(w["text"] for w in words)
-                sim = difflib.SequenceMatcher(None, _norm(text), _norm(heard)).ratio()
+                sim = difflib.SequenceMatcher(None, _norm(speakable(text, spec.get("say"))), _norm(heard)).ratio()
                 if sim >= 0.85 and words:
                     takes[n] = words
                     del todo[n]
@@ -237,6 +273,9 @@ keyMessage: {f['vo']}
     meta = json.loads((proj / "audio_meta.json").read_text())
     if signature_voice(spec, proj, fr, meta):
         print("✓ signature voice (cloned)")
+    for v in meta["voices"]:
+        if v.get("words"):
+            v["words"] = script_spelling(v["words"], fr[int(v["frame"]) - 1]["vo"])
     lost = [f["n"] for f in fr if f.get("vo", "").strip() and not any(int(v["frame"]) == f["n"] for v in meta["voices"])]
     if lost:  # the engine silently omits a line when one TTS call fails, which left a mute scene in a finished reel
         sys.exit(f"✗ voice missing for frame(s) {lost} — re-run prep")
@@ -666,7 +705,7 @@ def build(spec, proj):
             continue
         f = max(1.0, target / src_d)
         run(["ffmpeg", "-v", "error", "-y", "-i", str(clip), "-an", "-t", f"{target:.2f}", "-vf",
-             f"setpts={f:.4f}*PTS,fps=30,scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,format=yuv420p",
+             f"setpts={f:.4f}*PTS,fps={fps_of(spec)},scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,format=yuv420p",
              "-c:v", "libx264", "-crf", "19", "-preset", "veryfast", "-movflags", "+faststart",
              str(pub / f"{clip.name[:2]}.broll.mp4")], proj)
     for amb in pub.glob("[0-9][0-9].amb.wav"):

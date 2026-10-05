@@ -1,6 +1,6 @@
 """Motion-graphic b-roll: maps, charts and true-scale comparisons rendered by HyperFrames into a clip.
 
-A scene asks for one in its spec (one of "map" / "chart" / "scale"); make_clips writes it as gen/NN.broll.mp4.
+A scene asks for one in its spec (one of "map" / "chart" / "scale" / "timeline"); make_clips writes it as gen/NN.broll.mp4.
 
   map:   {"to": [lon, lat, zoom], "from": [lon, lat, zoom]?, "highlight": ["Brazil"], "pins": [{"at": [lon, lat],
           "label": "Point Nemo"}], "route": [[lon, lat], ...], "ring": {"at": [lon, lat], "km": 2688}}
@@ -9,6 +9,8 @@ A scene asks for one in its spec (one of "map" / "chart" / "scale"); make_clips 
   scale: {"items": [{"label": "You", "m": 1.75, "draw": "an adult man standing"}, {"label": "Blue whale", "len": 30,
           "draw": "a blue whale"}, ...]}  m = height, len = length (side view);
          the camera starts on the first item and pulls back until the biggest one fits.
+  timeline: {"events": [{"label": "Titanoboa", "ago": 60e6}, {"label": "You", "ago": 0}], "focus": "Titanoboa"}
+         a log-ish deep-time ruler zooms out from today until the focus event is revealed.
 
 Every kind can carry "title" (top label). Drawing is a pure function of time (seek-safe, deterministic).
 CLI: python scripts/infographic.py <kind> '<json>' out.mp4 [seconds]
@@ -18,7 +20,7 @@ import pathlib
 import shutil
 import subprocess
 import sys
-import tempfile
+import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 NM = ROOT / "node_modules"
@@ -26,7 +28,10 @@ sys.path.insert(0, str(ROOT / "scripts"))
 BRAND = json.loads((ROOT / "factory" / "brain" / "brand.json").read_text()) \
     if (ROOT / "factory" / "brain" / "brand.json").exists() else {}
 ACCENT = BRAND.get("accent") or "#FFD400"
-KINDS = ("map", "chart", "scale")
+KINDS = ("map", "chart", "scale", "timeline")
+ASSET_DIR = ROOT / "assets" / "infographic"
+EARTH_TEXTURE = ASSET_DIR / "world.topo.bathy.200412.3x5400x2700.jpg"
+MACROSTRAT_PERIODS = ASSET_DIR / "macrostrat_periods.json"
 
 HEAD = """<!doctype html><html lang="en" data-resolution="portrait"><head><meta charset="UTF-8" />
 <meta name="viewport" content="width=1080, height=1920" />
@@ -72,22 +77,50 @@ const world=topojson.feature(TOPO,TOPO.objects.countries), borders=topojson.mesh
 const HL=new Set((S.highlight||[]).map(s=>s.toLowerCase()));
 const hl=world.features.filter(f=>HL.has((f.properties.name||"").toLowerCase()));
 const to=S.to||[0,0,1], from=S.from||[to[0]-70,Math.max(-50,Math.min(50,to[1]*.3)),1];
-const R0=430, CX=540, CY=1000, grat=d3.geoGraticule10();
+const R0=430, CX=540, CY=1000, grat=d3.geoGraticule10(), VECTOR=S.style==="vector";
 const proj=d3.geoOrthographic().translate([CX,CY]).clipAngle(90).precision(.3);
 const path=d3.geoPath(proj,ctx), gi=d3.geoInterpolate([from[0],from[1]],[to[0],to[1]]);
-const FLY=Math.min(DUR*.55,3.2);                                       // camera move, then the story beats
+const FLY=Math.min(DUR*.55,3.2);
+const earthImg=document.getElementById("earthTexture");
+const earth=document.createElement("canvas"), ectx=earth.getContext("2d",{willReadFrequently:true});
+const globe=document.createElement("canvas"), gctx=globe.getContext("2d");
+const GW=380, GH=380, GR=GW/2-2; globe.width=GW; globe.height=GH;
+let earthData=null;
+const sx0=new Float32Array(GW*GH), sy0=new Float32Array(GW*GH), sz0=new Float32Array(GW*GH);
+for(let y=0,i=0;y<GH;y++){for(let x=0;x<GW;x++,i++){const nx=(x+.5-GW/2)/GR, ny=(y+.5-GH/2)/GR, rr=nx*nx+ny*ny;
+  if(rr<=1){sx0[i]=nx;sy0[i]=-ny;sz0[i]=Math.sqrt(1-rr);}else{sz0[i]=-1;}}}
+function prepEarth(){if(VECTOR||earthData||!earthImg||!earthImg.complete||!earthImg.naturalWidth)return;earth.width=1024;earth.height=512;ectx.drawImage(earthImg,0,0,earth.width,earth.height);earthData=ectx.getImageData(0,0,earth.width,earth.height);}
+function renderEarth(R){prepEarth();if(!earthData)return false;
+  const outImg=gctx.createImageData(GW,GH), od=outImg.data, id=earthData.data, ew=earth.width, eh=earth.height;
+  for(let i=0,di=0;i<sz0.length;i++,di+=4){if(sz0[i]<0){od[di+3]=0;continue;}
+    const ll=proj.invert([CX+sx0[i]*R,CY-sy0[i]*R]); if(!ll){od[di+3]=0;continue;}
+    let u=(ll[0]+180)/360; u=u-Math.floor(u);
+    const sx=Math.min(ew-1,Math.max(0,Math.floor(u*ew))), sy=Math.min(eh-1,Math.max(0,Math.floor((90-ll[1])/180*eh)));
+    const si=(sy*ew+sx)*4; od[di]=id[si]; od[di+1]=id[si+1]; od[di+2]=id[si+2]; od[di+3]=255;}
+  gctx.putImageData(outImg,0,0);
+  gctx.globalCompositeOperation="source-atop"; const shade=gctx.createRadialGradient(GW*.38,GH*.32,20,GW/2,GH/2,GR*.98);
+  shade.addColorStop(0,"rgba(255,255,255,.18)");shade.addColorStop(.55,"rgba(0,0,0,0)");shade.addColorStop(1,"rgba(0,0,0,.52)");gctx.fillStyle=shade;gctx.fillRect(0,0,GW,GH);
+  gctx.globalCompositeOperation="source-over";return true;}
 function draw(t){
-  const k=ease(seg(t,.2,.2+FLY)), c=gi(k), z=from[2]*Math.pow(to[2]/from[2],k)*(1+.03*t/DUR);
-  proj.rotate([-c[0],-c[1]]).scale(R0*z);
-  const g=ctx.createRadialGradient(CX,CY-300,50,CX,CY,1400);g.addColorStop(0,"#13203a");g.addColorStop(1,"#03050a");
+  const k=ease(seg(t,.2,.2+FLY)), c=gi(k), z=from[2]*Math.pow(to[2]/from[2],k)*(1+.03*t/DUR), R=R0*z;
+  proj.rotate([-c[0],-c[1]]).scale(R);
+  const g=ctx.createRadialGradient(CX,CY-280,80,CX,CY,1320);g.addColorStop(0,"#17213a");g.addColorStop(1,"#03050a");
   ctx.fillStyle=g;ctx.fillRect(0,0,1080,1920);
-  ctx.save();ctx.shadowColor="rgba(80,160,255,.45)";ctx.shadowBlur=90;
-  ctx.beginPath();path({type:"Sphere"});ctx.fillStyle="#0d2a4a";ctx.fill();ctx.restore();
-  ctx.beginPath();path(grat);ctx.strokeStyle="rgba(140,190,255,.10)";ctx.lineWidth=1.5;ctx.stroke();
-  ctx.beginPath();path(world);ctx.fillStyle="#2f4f3c";ctx.fill();
+  ctx.save();ctx.shadowColor="rgba(85,160,255,.55)";ctx.shadowBlur=90;ctx.beginPath();path({type:"Sphere"});ctx.fillStyle="rgba(35,118,210,.22)";ctx.fill();ctx.restore();
+  if(VECTOR){
+    ctx.beginPath();path(grat);ctx.strokeStyle="rgba(140,190,255,.10)";ctx.lineWidth=1.5;ctx.stroke();
+    ctx.beginPath();path(world);ctx.fillStyle="#2f4f3c";ctx.fill();
+  }else{
+    ctx.save();ctx.beginPath();path({type:"Sphere"});ctx.clip();ctx.imageSmoothingEnabled=true;
+    if(R>R0*8)ctx.filter="blur(1.4px)";
+    if(renderEarth(R))ctx.drawImage(globe,CX-R,CY-R,R*2,R*2);else{ctx.fillStyle="#12345f";ctx.fill();}
+    ctx.filter="none";ctx.restore();
+    ctx.beginPath();path(grat);ctx.strokeStyle="rgba(255,255,255,.07)";ctx.lineWidth=1;ctx.stroke();
+  }
   const hk=out(seg(t,.4+FLY*.8,.9+FLY*.8));
-  if(hl.length&&hk>0){ctx.save();ctx.globalAlpha=hk;ctx.beginPath();hl.forEach(f=>path(f));ctx.fillStyle=ACC;ctx.fill();ctx.restore();}
-  ctx.beginPath();path(borders);ctx.strokeStyle="rgba(255,255,255,.35)";ctx.lineWidth=1.4;ctx.stroke();
+  if(hl.length&&hk>0){ctx.save();ctx.globalAlpha=.42*hk;ctx.beginPath();hl.forEach(f=>path(f));ctx.fillStyle=ACC;ctx.fill();ctx.restore();}
+  ctx.beginPath();path(borders);ctx.strokeStyle=VECTOR?"rgba(255,255,255,.35)":"rgba(255,255,255,.30)";ctx.lineWidth=VECTOR?1.4:1.05;ctx.stroke();
+  ctx.save();ctx.beginPath();path({type:"Sphere"});ctx.strokeStyle="rgba(170,215,255,.34)";ctx.lineWidth=2.5;ctx.stroke();ctx.restore();
   const t1=.3+FLY;
   if(S.ring){const rk=out(seg(t,t1,t1+1.2));if(rk>0){
     ctx.beginPath();path(d3.geoCircle().center(S.ring.at).radius(S.ring.km/111.2*rk)());
@@ -103,6 +136,7 @@ function draw(t){
     ctx.beginPath();ctx.arc(p[0],p[1],18+60*pulse,0,7);ctx.strokeStyle=`rgba(255,255,255,${.6*(1-pulse)*pk})`;ctx.lineWidth=4;ctx.stroke();
     ctx.beginPath();ctx.arc(p[0],p[1],16*pk,0,7);ctx.fillStyle=ACC;ctx.fill();ctx.lineWidth=5;ctx.strokeStyle="#fff";ctx.stroke();
     if(pn.label)pill(p[0],p[1]-80,pn.label,40,"#fff","#0b0b0b",pk);});
+  if(!VECTOR){ctx.font="700 22px Montserrat, Inter, sans-serif";ctx.fillStyle="rgba(255,255,255,.42)";ctx.textAlign="right";ctx.textBaseline="bottom";ctx.fillText("Imagery: NASA Blue Marble",1042,1850);}
 }"""
 
 CHART = r"""
@@ -156,6 +190,36 @@ SCALE_CSS = """<style>.it{position:absolute;left:0;top:0;transform-origin:0 0}
 .lab{position:absolute;left:0;top:0;color:#fff;text-align:center;white-space:nowrap;font-weight:900;font-size:34px}
 .lab span{display:block;font-size:30px;color:__ACC__}</style>"""
 
+TIMELINE = r"""
+const EV=[...S.events].sort((a,b)=>a.ago-b.ago), FOCUS=S.focus;
+const FP=EV.find(e=>e.label===FOCUS)||EV[EV.length-1], MAX=Math.max(100,FP.ago*1.3,...EV.map(e=>e.ago*1.12));
+const NOW=2026, X=220, TOP=430, BOT=1510, H=BOT-TOP;
+const PERIODS=S._periods||[], START=80, END=Math.max(250,MAX), logAge=a=>Math.log10(1+Math.max(0,a)/30);
+const nice=[0,50,100,250,500,1000,2000,5000,10000,50000,100000,500000,1e6,2e6,5e6,1e7,2e7,5e7,1e8,2e8,5e8,1e9,2e9,4e9];
+function years(a){if(a===0)return "today"; if(a>=1e9)return (a/1e9).toFixed(a>=1e10?0:1).replace(/\.0$/,'')+" billion years"; if(a>=1e6)return (a/1e6).toFixed(a>=1e7?0:1).replace(/\.0$/,'')+" million years"; return Math.round(a).toLocaleString("en-US")+" years";}
+function hist(a){const y=Math.round(NOW-a);return y>0?String(y):Math.abs(y-1).toLocaleString("en-US")+" BC";}
+function yFor(a,span){return TOP+logAge(a)/Math.max(.001,logAge(span))*H;}
+function draw(t){
+  const q=ease(seg(t,.15,DUR-.7)), span=START*Math.pow(END/START,q), geo=span>1e6;
+  const bg=ctx.createLinearGradient(0,0,0,1920);bg.addColorStop(0,"#0d1324");bg.addColorStop(.62,"#0a0d18");bg.addColorStop(1,"#04060b");ctx.fillStyle=bg;ctx.fillRect(0,0,1080,1920);
+  ctx.fillStyle="rgba(255,255,255,.06)";ctx.fillRect(X-2,TOP,4,H);
+  if(geo){PERIODS.forEach(p=>{const a0=p.t_age*1e6, a1=p.b_age*1e6;if(a0>span||a1<1e6)return;const y0=yFor(Math.max(a0,1e6),span), y1=yFor(Math.min(a1,span),span);if(y1<TOP||y0>BOT)return;
+      ctx.fillStyle=(p.color||"#446").replace('#','rgba('); if(ctx.fillStyle.startsWith('rgba(')){const h=p.color||"#445566",r=parseInt(h.slice(1,3),16),g=parseInt(h.slice(3,5),16),b=parseInt(h.slice(5,7),16);ctx.fillStyle=`rgba(${r},${g},${b},.13)`;}
+      ctx.fillRect(76,y0,928,Math.max(1,y1-y0)); if(y1-y0>46){ctx.font="900 26px Montserrat, Inter, sans-serif";ctx.fillStyle="rgba(255,255,255,.18)";ctx.textAlign="right";ctx.textBaseline="middle";ctx.fillText(p.name,996,(y0+y1)/2);}});}
+  nice.filter(v=>v<=span*1.02).forEach(v=>{const y=yFor(v,span); if(y<TOP-2||y>BOT+2)return; const major=v===0||String(v).match(/^([125]?0*)$/);
+    ctx.strokeStyle=major?"rgba(255,255,255,.40)":"rgba(255,255,255,.18)";ctx.lineWidth=major?3:2;ctx.beginPath();ctx.moveTo(X-24,y);ctx.lineTo(X+22,y);ctx.stroke();
+    ctx.font=`800 ${major?28:23}px Montserrat, Inter, sans-serif`;ctx.fillStyle=major?"rgba(255,255,255,.78)":"rgba(255,255,255,.46)";ctx.textAlign="left";ctx.textBaseline="middle";ctx.fillText(span<10000?hist(v):years(v),X+42,y);});
+  EV.forEach((ev,i)=>{const seen=logAge(ev.ago)<logAge(span)*.96, a=out(seg(q,logAge(ev.ago)/logAge(END)-.08,logAge(ev.ago)/logAge(END)+.06));if(!seen&&a<=0)return; const y=yFor(ev.ago,span), focus=ev.label===FOCUS;
+    if(y<TOP-90||y>BOT+120)return; ctx.save();ctx.globalAlpha=clamp(a);ctx.strokeStyle=focus?ACC:"rgba(255,255,255,.65)";ctx.lineWidth=focus?6:3;ctx.beginPath();ctx.moveTo(X,y);ctx.lineTo(focus?520:430,y);ctx.stroke();
+    ctx.fillStyle=focus?ACC:"#fff";ctx.beginPath();ctx.arc(X,y,focus?16:10,0,7);ctx.fill();ctx.lineWidth=focus?5:3;ctx.strokeStyle="#05070d";ctx.stroke();
+    if(focus){ctx.shadowColor=ACC;ctx.shadowBlur=28;ctx.fillStyle="#fff";ctx.font="900 54px Montserrat, Inter, sans-serif";ctx.textAlign="left";ctx.textBaseline="bottom";ctx.fillText(ev.label,540,Math.max(720,Math.min(1440,y-14)));ctx.shadowBlur=0;ctx.font="900 38px Montserrat, Inter, sans-serif";ctx.fillStyle=ACC;ctx.fillText(years(ev.ago)+" ago",540,Math.max(770,Math.min(1490,y+38)));}
+    else{ctx.font="900 34px Montserrat, Inter, sans-serif";ctx.fillStyle="#fff";ctx.textAlign="left";ctx.textBaseline="bottom";ctx.fillText(ev.label,448,y-6);ctx.font="800 25px Montserrat, Inter, sans-serif";ctx.fillStyle="rgba(255,255,255,.55)";ctx.fillText(ev.ago<10000?hist(ev.ago):years(ev.ago)+" ago",448,y+28);}ctx.restore();});
+  ctx.font="900 28px Montserrat, Inter, sans-serif";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillStyle="rgba(255,255,255,.9)";ctx.fillText("TODAY",X,TOP-50);
+  ctx.font="800 24px Montserrat, Inter, sans-serif";ctx.fillStyle="rgba(255,255,255,.48)";ctx.textAlign="left";ctx.fillText("Camera span: "+years(span),70,1660);
+  if(geo){ctx.font="700 21px Montserrat, Inter, sans-serif";ctx.fillStyle="rgba(255,255,255,.40)";ctx.textAlign="right";ctx.textBaseline="bottom";ctx.fillText("Geologic time: Macrostrat (CC BY 4.0)",1042,1850);}
+}"""
+
+
 
 def _vendor(proj):
     (proj / "vendor").mkdir(parents=True, exist_ok=True)
@@ -208,9 +272,16 @@ def build(kind, spec, proj, seconds):
         (proj / "vendor" / "topo.js").write_text("const TOPO=" + topo + ";")
         libs = '\n<script src="vendor/d3.min.js"></script><script src="vendor/topojson.min.js"></script>' \
                '<script src="vendor/topo.js"></script>'
+        if spec.get("style") != "vector":
+            shutil.copy(EARTH_TEXTURE, proj / "earth.jpg")
+            body = '<img id="earthTexture" src="earth.jpg" alt="" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none">'
         draw = MAP
     elif kind == "chart":
         draw = CHART
+    elif kind == "timeline":
+        periods = json.loads(MACROSTRAT_PERIODS.read_text()).get("success", {}).get("data", [])
+        spec["_periods"] = periods
+        draw = TIMELINE
     else:
         spec["items"] = sorted(_items_with_images(spec, proj), key=lambda i: i.get("len") or i["m"])
         body = SCALE_CSS.replace("__ACC__", ACCENT) + "".join(
@@ -268,6 +339,13 @@ def check(kind, d):
                 isinstance(x, dict) and x.get("label") and isinstance(x.get("m", x.get("len")), (int, float))
                 and x.get("m", x.get("len")) > 0 for x in it):
             e.append("scale.items must be 2–5 {label, m (height in metres) or len (length, for long things), draw}")
+    elif kind == "timeline":
+        ev = d.get("events")
+        if not isinstance(ev, list) or not 2 <= len(ev) <= 6 or not all(
+                isinstance(x, dict) and x.get("label") and isinstance(x.get("ago"), (int, float)) and x["ago"] >= 0 for x in ev):
+            e.append("timeline.events must be 2–6 {label, ago ≥ 0 years before today}")
+        elif d.get("focus") not in {x["label"] for x in ev}:
+            e.append("timeline.focus must match an event label")
     if len(d.get("title", "")) > 60:
         e.append(f"{kind}.title ≤ 60 chars")
     return e
@@ -279,8 +357,9 @@ def render(kind, spec, out, seconds=5.0, fps=30, ignore_pause=False):
     import anim_assets
     anim_assets.MANUAL["on"] = ignore_pause
     out = pathlib.Path(out)
-    with tempfile.TemporaryDirectory(prefix=f"info-{kind}-") as d:
-        proj = pathlib.Path(d)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    proj = out.parent / f".{out.stem}.infographic-project-{int(time.time() * 1000)}"
+    try:
         build(kind, spec, proj, seconds)
         factory.run_heavy(["npx", "--prefix", str(ROOT), "hyperframes", "render", "--quality", "high", "--fps", str(fps),
                            "--output", "video.mp4", "--quiet"], cwd=proj, timeout=900, ignore_pause=ignore_pause)
@@ -290,6 +369,9 @@ def render(kind, spec, out, seconds=5.0, fps=30, ignore_pause=False):
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(proj / "video.mp4"), "-an", "-c:v", "libx264",
                         "-pix_fmt", "yuv420p", "-crf", "17", str(tmp)], check=True)
         tmp.replace(out)
+    finally:
+        if proj.exists():
+            shutil.rmtree(proj)
     return out
 
 
