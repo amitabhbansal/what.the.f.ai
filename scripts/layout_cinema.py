@@ -167,7 +167,7 @@ CAPTION_SKIN = r"""<!-- Cinema caption skin — big karaoke captions in Instagra
                    display: flex; align-items: center; justify-content: center; }
   .caption-group { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; opacity: 0; }
   .caption-pill { max-width: 100%; }
-  .caption-line { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.04em 0.38em;
+  .caption-line { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.04em 0.55em;
                   font-family: "Montserrat", "Inter", system-ui, sans-serif; font-weight: 900; text-transform: uppercase;
                   font-size: 84px; line-height: 1.08; letter-spacing: -0.01em; text-align: center; }
   .caption-word { display: inline-block; color: #ffffff; -webkit-text-stroke: 12px #000; paint-order: stroke fill;

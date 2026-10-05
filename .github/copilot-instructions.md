@@ -49,6 +49,12 @@ photos, or approve. Motion clips + render happen only after "✅ All images good
 `.venv/bin/python scripts/factory.py review`, `images-ok <slug>`, `cancel <slug> "<why>"`. Optional: a free Pexels API key in
 `factory/state/pexels.key` adds Pexels photos to stock searches.
 
+Animated explainer reels (spec has a `world`, see BRAIN.md §3b) skip that review: the worker draws the world + props with
+Z-Image (`scripts/anim_assets.py`, cut-outs self-checked and redrawn), then goes straight to music → build → render at
+60 fps. Scene templates live in `scripts/anim_templates.py`, the renderer in `scripts/layout_anim.py`, the robot in
+`scripts/mascot.py`; action SFX in `assets/sfx/act/` (`scripts/make_sfx.py`). Redraw one piece by hand with
+`.venv/bin/python scripts/anim_assets.py specs/<slug>.json --redo world|<prop>`.
+
 ## Agents, video scenes, analytics, cleanup
 
 - Image review is done by a local Art Director agent (`scripts/agents.py`, Ollama qwen3-vl) — it scores every

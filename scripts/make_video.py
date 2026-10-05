@@ -43,10 +43,14 @@ def frames_of(spec):
         fr.append(dict(s, idx=i, layout=layout))
     if spec.get("cta"):
         c = spec["cta"]
-        fr.append(dict(text=c["text"], vo=c["vo"], hi=c.get("hi"), idx=len(spec["scenes"]), layout="cta", img_from=c.get("img", 0)))
+        fr.append(dict(text=c["text"], vo=c["vo"], hi=c.get("hi"), idx=len(spec["scenes"]), layout="cta", img_from=c.get("img", 0),
+                       **{k: v for k, v in c.items() if k not in ("text", "vo", "hi", "img", "layout")}))
     for n, f in enumerate(fr, 1):
         f["n"] = n
         f["fid"] = "%02d-%s" % (n, re.sub(r"[^a-z0-9]+", "-", f["text"].lower()).strip("-")[:24].strip("-"))
+    if spec.get("world"):  # animated reel: scene templates → camera/props/beats (once the world's assets exist)
+        import anim_templates
+        anim_templates.expand(spec, fr, bot=spec.get("mascot", True) is not False)
     return fr
 
 
@@ -323,7 +327,12 @@ def cinema_html(spec, f, dur, words, fr_all, proj_dir):
     cue = word_time(words, f.get("hi"), min(1.0, dur * 0.35))
     steps = [x for x in fr_all if x["layout"] not in ("hook", "cta") and not (x["layout"] == "video" and x["idx"] == 0)]
     step_no = next((k + 1 for k, x in enumerate(steps) if x["n"] == f["n"]), 1)
-    css, body, root_extra, js = lc.frame(spec, f, dur, cue, proj_dir, len(steps), step_no)
+    if f.get("anim"):  # animated world: camera continues from the previous scene's end
+        import layout_anim as la
+        prev = next((la.end_cam(x["anim"]) for x in fr_all if x["n"] == f["n"] - 1 and x.get("anim")), None)
+        css, body, root_extra, js = la.frame(spec, f, dur, words, proj_dir, prev, step_no)
+    else:
+        css, body, root_extra, js = lc.frame(spec, f, dur, cue, proj_dir, len(steps), step_no)
     script = "\n      ".join(js)
     return f"""<template>
   <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
@@ -348,12 +357,21 @@ def cinema_html(spec, f, dur, words, fr_all, proj_dir):
 """
 
 
+def is_anim(spec):
+    return bool(spec.get("world"))
+
+
+def fps_of(spec):
+    """Animated worlds render at 60 fps (flat art judders at 30 on camera moves); everything else at 30."""
+    return int(spec.get("fps") or (60 if is_anim(spec) else 30))
+
+
 def is_cinema(spec):
     return spec.get("style", "cinema" if spec.get("genre") else "classic") == "cinema"
 
 
 def frame_html(spec, f, dur, words, fr_all, proj_dir):
-    if is_cinema(spec) and f["layout"] in ("hook", "photo", "video", "cta"):
+    if is_cinema(spec) and (f["layout"] in ("hook", "photo", "video", "cta", "anim") or f.get("anim")):
         return cinema_html(spec, f, dur, words, fr_all, proj_dir)
     P = "f%02d" % f["n"]
     th = theme(spec, f["n"])
@@ -618,7 +636,7 @@ def build(spec, proj):
     pub.mkdir(parents=True, exist_ok=True)
     for old in pub.glob("*.mp4"):  # rebuilt below from assets/gen — never reuse footage the factory has since dropped
         old.unlink()
-    for p in gen.glob("*.png"):
+    for p in [*gen.glob("*.png"), *gen.glob("*.jpg"), *gen.glob("world.json")]:
         shutil.copy(p, pub / p.name)
     from layout_cinema import BRAND
     mark = ROOT / BRAND.get("mark", "assets/brand/mark.png")
@@ -659,8 +677,15 @@ def build(spec, proj):
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
+    if is_anim(spec):
+        import layout_anim as la
+        la.SFX_EVENTS.clear()
     for f in fr:
         (out / f"{f['fid']}.html").write_text(frame_html(spec, f, durs[f["n"]], words.get(f["n"], []), fr, proj))
+    ev = proj / "sfx_events.json"
+    ev.unlink(missing_ok=True)
+    if is_anim(spec):
+        ev.write_text(json.dumps(la.SFX_EVENTS, indent=0))
     if is_cinema(spec):
         import layout_cinema as lc
         (proj / ".hyperframes").mkdir(exist_ok=True)
@@ -676,12 +701,14 @@ def build(spec, proj):
         s = s.replace('id="el-captions"', 'id="el-captions"\n        data-track-kind="captions"', 1)
         idx.write_text(s)
     localize_gsap(proj)
-    missing = [f for f in fr for ref in _refs(f) if not (pub / f"{ref}.png").exists()]
+    missing = [f for f in fr for ref in _refs(f) if not any((pub / f"{ref}.{x}").exists() for x in ("png", "jpg"))]
     print(f"✓ build {spec['slug']}: {len(fr)} frames" + (f" — WAITING on {len(missing)} image(s)" if missing else " — all images present"))
 
 
 def _refs(f):
     L = f["layout"]
+    if f.get("anim"):
+        return ["world"] + [f"prop-{p}" for p in f["anim"].get("props", {})]
     if L in ("hook", "photo", "video"):
         return ["%02d" % f["idx"]]
     if L == "cta":
@@ -705,9 +732,10 @@ def cut_times(proj):
     return sorted(set(ts))
 
 
-def master(proj, src, dst, sfx=True):
+def master(proj, src, dst, sfx=True, fps=30):
     """Final master for Instagram: SFX (riser on the hook, a varied whoosh on every cut, a bass hit on the payoff
-    scene, a ping on the CTA card) + high-bitrate H.264 / 48 kHz AAC."""
+    scene, a ping on the CTA card; animated reels add the layout's per-action sounds from sfx_events.json and skip
+    the generic cut whoosh where a scene brings its own) + high-bitrate H.264 / 48 kHz AAC."""
     inputs, filt, labels = ["-i", str(src)], [], ["[0:a]"]
     if sfx and SFX.exists():
         cues = [("riser.wav", 0.0, 0.22)]
@@ -715,11 +743,22 @@ def master(proj, src, dst, sfx=True):
         whooshes = [("whoosh1.wav", 0.12), ("whoosh2.wav", 0.12), ("whoosh3.wav", 0.12),
                     ("whoosh4.wav", 0.12), ("whoosh5.wav", 0.8)]
         whooshes = [w for w in whooshes if (SFX / w[0]).exists()]
-        cuts = cut_times(proj)[1:]
+        starts = cut_times(proj)
+        cuts = starts[1:]
+        evp = proj / "sfx_events.json"
+        events = json.loads(evp.read_text()) if evp.exists() else {}
+        own = {int(n) for n, evs in events.items() if any(e[1] == "whoosh" and e[0] < 0.5 for e in evs)}
         first = sum(map(ord, proj.name)) % len(whooshes)
         for k, t in enumerate(cuts):
+            if k + 2 in own:
+                continue
             name, lead = whooshes[(first + k) % len(whooshes)]
             cues.append((name, max(0.0, t - lead), 0.29))
+        for n, evs in events.items():
+            if int(n) - 1 < len(starts):
+                for t, name, vol in evs:
+                    if (SFX / "act" / f"{name}.wav").exists():
+                        cues.append((f"act/{name}.wav", starts[int(n) - 1] + t, vol))
         # last cut is the CTA card; the one before it is the story's payoff line
         if len(cuts) >= 3 and (SFX / "impact1.wav").exists():
             cues.append(("impact1.wav", cuts[-2], 0.27))
@@ -747,7 +786,7 @@ def master(proj, src, dst, sfx=True):
     filt.append(f"[mix]{norm},aresample=48000[aout]")
     run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", ";".join(filt), "-map", "0:v", "-map", "[aout]",
          "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-maxrate", "12M", "-bufsize", "24M", "-pix_fmt", "yuv420p",
-         "-r", "30", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart", str(dst)], proj)
+         "-r", str(fps), "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart", str(dst)], proj)
 
 
 def clean_cover(proj, cover, at=0.9):
@@ -774,10 +813,10 @@ def render(spec, proj):
     if r.returncode != 0:
         print("\n".join(errs[:20]))
         sys.exit(f"✗ check failed for {spec['slug']}")
-    run(["npx", "hyperframes", "render", "--skill=faceless-explainer", "--quality", "high", "--fps", "30",
+    run(["npx", "hyperframes", "render", "--skill=faceless-explainer", "--quality", "high", "--fps", str(fps_of(spec)),
          "--output", "renders/video.mp4", "--quiet"], proj)
     dst = ROOT / "output" / f"{spec['slug']}.mp4"
-    master(proj, proj / "renders" / "video.mp4", dst, sfx=is_cinema(spec))
+    master(proj, proj / "renders" / "video.mp4", dst, sfx=is_cinema(spec), fps=fps_of(spec))
     cover = dst.with_suffix(".cover.jpg")
     if not (is_cinema(spec) and clean_cover(proj, cover)):
         run(["ffmpeg", "-v", "error", "-y", "-ss", "0.9", "-i", str(dst), "-frames:v", "1", "-q:v", "2", str(cover)], proj)

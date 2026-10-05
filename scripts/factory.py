@@ -241,13 +241,22 @@ def validate_spec(spec):
     if len(spec["sources"]) < 2 or not all(str(u).startswith("http") for u in spec["sources"]):
         errs.append("need ≥2 source URLs (http…) backing the facts")
     sc = spec["scenes"]
+    anim = bool(spec.get("world"))
+    if anim:
+        import anim_templates
+        errs += anim_templates.check(spec)
     if not (6 <= len(sc) <= 10):
         errs.append("need 6–10 scenes (a new visual every 2–4 s)")
     total = 0
     clips = 0
     for i, s in enumerate(sc):
         lay = s.get("layout")
-        if lay not in LAYOUTS:
+        if anim:
+            lay = "anim"
+            for k in ("img", "motion", "broll", "stock", "layout"):
+                if s.get(k):
+                    errs.append(f"scene {i}: animated reels draw everything from world.props — drop '{k}'")
+        elif lay not in LAYOUTS:
             errs.append(f"scene {i}: unknown layout {lay}")
         if words(s.get("text", "")) > 6 or not s.get("text"):
             errs.append(f"scene {i}: on-screen text must be 1–6 words")
@@ -282,7 +291,7 @@ def validate_spec(spec):
     if not (55 <= total <= 110):
         errs.append(f"total voiceover must be 55–110 words for a 25–40 s video (got {total})")
     vids = [i for i, s in enumerate(sc) if s.get("layout") == "video"]
-    if not vids:
+    if not vids and not anim:
         errs.append('at least 1 scene must be a full-screen video scene: "layout": "video" + "broll" (stock footage search) and/or "motion"')
     if len(vids) > 3:
         errs.append("at most 3 scenes may force full-screen video (layout video); other real scenes still get stock footage via broll")
@@ -485,15 +494,15 @@ def keep_awake(on):
         _awake["p"] = None
 
 
-def run_heavy(cmd, cwd=ROOT, env=None, timeout=None):
-    """Run one heavy job; abort promptly if the factory gets paused."""
-    if PAUSED.exists():
+def run_heavy(cmd, cwd=ROOT, env=None, timeout=None, ignore_pause=False):
+    """Run one heavy job; abort promptly if the factory gets paused (unless ignore_pause — manual one-off jobs)."""
+    if PAUSED.exists() and not ignore_pause:
         raise InterruptedError
-    with heavy_lock():
-        return _run_heavy(cmd, cwd, env, timeout)
+    with heavy_lock(pausable=not ignore_pause):
+        return _run_heavy(cmd, cwd, env, timeout, ignore_pause)
 
 
-def _run_heavy(cmd, cwd=ROOT, env=None, timeout=None):
+def _run_heavy(cmd, cwd=ROOT, env=None, timeout=None, ignore_pause=False):
     try:
         import agents
         agents.unload()  # never share RAM between the vision model and FLUX / LTX / render
@@ -512,7 +521,7 @@ def _run_heavy(cmd, cwd=ROOT, env=None, timeout=None):
                 out.append(o or "")
                 break
             except subprocess.TimeoutExpired:
-                if PAUSED.exists():
+                if PAUSED.exists() and not ignore_pause:
                     os.killpg(p.pid, signal.SIGTERM)
                     p.wait()
                     raise InterruptedError
@@ -1064,6 +1073,8 @@ def gen_motion(spec):
     motion prompt, then AI-image scenes — real photos are only animated when the brief asked for it, so real things
     don't get warped). Every AI clip is judged; a distorted / off-topic one is dropped and the still is used."""
     import agents
+    if spec.get("world"):
+        return  # animated reels: the composition itself moves
     slug = spec["slug"]
     gen = gen_dir(slug)
     ch = choices(slug)
@@ -1182,6 +1193,8 @@ def stage(spec_path):
     sp = ROOT / "specs" / f"{slug}.json"
     sp.write_text(json.dumps(spec, indent=1, ensure_ascii=False))
     log(f"▶ preparing {slug} [{spec['genre']}]")
+    if spec.get("world"):
+        return stage_anim(spec, sp)
     progress(slug, "images", 0, len(review_scenes(spec)), "recording the voiceover + finding visuals")
     voice_err = {}
 
@@ -1211,6 +1224,53 @@ def stage(spec_path):
     progress(slug, "images", 1, 1, "all visuals approved — waiting for the render lane")
     log(f"🤖 {slug}: all visuals approved by the Art Director")
     return "finishing"
+
+
+def stage_anim(spec, sp):
+    """Animated explainer: voiceover (parallel, CPU) + Z-Image draws the world and props (cut-outs self-checked) →
+    straight to the render lane. No stock search or image review: every visual is drawn to order."""
+    import anim_assets
+    slug = spec["slug"]
+    progress(slug, "images", 0, 1 + len(spec["world"]["props"]), "recording the voiceover + drawing the world")
+    voice_err = {}
+
+    def voice():
+        r = subprocess.run(mv_cmd() + ["prep", str(sp)], cwd=ROOT, capture_output=True, text=True)
+        if r.returncode != 0:
+            voice_err["e"] = (r.stdout + r.stderr)[-1500:]
+    th = threading.Thread(target=voice)
+    th.start()
+    try:
+        anim_assets.make(spec, manual=False)
+    except RuntimeError as e:  # a prop never cut out cleanly after every redraw
+        th.join()
+        drop_reel(sp, str(e)[:300])
+        return "declined"
+    finally:
+        th.join()
+    if voice_err:
+        raise RuntimeError("voice/prep failed:\n" + voice_err["e"])
+    progress(slug, "images", 1, 1, "world + props drawn — waiting for the render lane")
+    log(f"🎨 {slug}: animated world + {len(spec['world']['props'])} props drawn")
+    return "finishing"
+
+
+def qa_staging(spec, mp4, qa):
+    """Animated reels: the placement checker (scripts/anim_check.py) — leftover geometry errors after its auto-repair,
+    then the judge looks at every scene's settled frame. Any clearly odd scene marks the reel "check"."""
+    import anim_check, make_video
+    slug = spec["slug"]
+    meta = json.loads((gen_dir(slug) / "world.json").read_text())
+    geo = [f"scene {n} {k} {m}" for n, sev, k, m in anim_check.report(spec, make_video.frames_of(spec), meta) if sev == "error"]
+    st = anim_check.vision(spec, mp4, ROOT / "projects" / slug) if __import__("agents").available() else []
+    bad = [x for x in st if x.get("score") is not None and x["score"] < 6]
+    qa["staging"] = st
+    qa["issues"] = qa.get("issues", []) + geo + [f"scene {x['scene']} staging {x['score']}/10: {'; '.join(x['problems'])[:140]}" for x in bad]
+    if geo or bad:
+        qa["pass"] = False
+    scored = [x["score"] for x in st if x.get("score") is not None]
+    log(f"  📐 staging {slug}: {len(geo)} geometry error(s) · judge {min(scored, default='–')}–{max(scored, default='–')}/10"
+        + (f" · odd: {', '.join(str(x['scene']) for x in bad)}" if bad else ""))
 
 
 def qa_reel(slug, mp4, title):
@@ -1245,7 +1305,7 @@ def qa_reel(slug, mp4, title):
     grid = mp4.with_suffix(".qa.jpg")
     sel = "+".join(f"eq(n\\,{int(dur * 30 * k)})" for k in (0.03, 0.14, 0.26, 0.38, 0.5, 0.62, 0.74, 0.86, 0.97))
     subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(mp4), "-vf",
-                    f"select='{sel}',scale=300:-2,tile=3x3:padding=6", "-frames:v", "1", "-q:v", "3", str(grid)],
+                    f"fps=30,select='{sel}',scale=300:-2,tile=3x3:padding=6", "-frames:v", "1", "-q:v", "3", str(grid)],
                    capture_output=True)
     if grid.exists() and agents.available():
         v = agents.review_reel(grid, title)
@@ -1338,11 +1398,16 @@ def finish(spec_path):
     except Exception as e:
         log_error(f"qa {slug}", e)
         qa = {"error": str(e)[:200]}
+    if spec.get("world") and "error" not in qa:
+        try:
+            qa_staging(spec, day / f"{slug}.mp4", qa)
+        except Exception as e:
+            log_error(f"staging qa {slug}", e)
     # carousels are made on demand (dashboard button), mainly for proven top performers — not for every reel
     d = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(day / f"{slug}.mp4")],
                              capture_output=True, text=True).stdout.strip() or 20)
     sel = "+".join(f"eq(n\\,{int(d * 30 * k)})" for k in (0.05, 0.2, 0.35, 0.5, 0.65, 0.8, 0.97))
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(day / f"{slug}.mp4"), "-vf", f"select='{sel}',scale=200:-1,tile=7x1",
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(day / f"{slug}.mp4"), "-vf", f"fps=30,select='{sel}',scale=200:-1,tile=7x1",
                     "-frames:v", "1", str(contact)])
     rows = [l for l in (HIST.read_text().splitlines() if HIST.exists() else [])
             if l.strip() and json.loads(l).get("slug") != slug]  # a re-render replaces the earlier delivery

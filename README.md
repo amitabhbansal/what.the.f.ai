@@ -141,6 +141,7 @@ Copilot Brain (hourly)  ──►  ideas  ──►  YOU approve  ──►  que
                                                             │
              ┌──────────── your Mac (all local, free) ──────┘
              ▼
+  Animated explainers (~1 in 3): Z-Image draws one flat-vector world + cut-out props, a robot mascot narrates (60 fps)
   Scout: real photos + stock footage (Pixabay, Coverr, Wikimedia, NASA, Openverse, web)  ← runs in parallel
   Art Director (local vision AI): scores every photo / clip / AI image 0–10, retries weak scenes
   AI images (Z-Image Turbo + FLUX.2 Klein, one take each): only when no real photo fits
@@ -160,6 +161,7 @@ Copilot Strategist (daily) reads Instagram analytics → steers the next ideas
 |---|---|
 | `scripts/factory.py` | the factory: queue, validator, worker, agents pipeline, CLI |
 | `scripts/make_video.py`, `layout_cinema.py` | spec → rendered reel (layout, captions, sound, cover) |
+| `scripts/anim_assets.py`, `anim_templates.py`, `layout_anim.py`, `mascot.py` | animated explainers: draw world + props → scene templates → camera/props/fx → robot mascot |
 | `scripts/agents.py` | Art Director / Fixer / motion-prompt agents (local Ollama vision model) |
 | `scripts/stock.py` | free photo + footage search |
 | `scripts/dashboard.py` | the dashboard |

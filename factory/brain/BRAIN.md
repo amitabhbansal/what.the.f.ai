@@ -219,6 +219,79 @@ Writing rules (the validator enforces most of them):
   "cold slow ambient drone, deep strings, sparse piano, tense, 70 bpm". Still pick a `music_file` whose name matches
   the mood — it is the fallback bed.
 
+## 3b. Animated explainer reels (flat-vector world + robot mascot)
+
+A second visual style: instead of photos/footage, Z-Image draws ONE flat-vector set (the "world") and a few cut-out
+props; the composition moves them around with camera moves, a magnifier, cards and our robot mascot (who points,
+gasps, facepalms and lip-syncs). Everything is drawn to order, so there's no stock search and no image review.
+
+**When to choose it** (aim for ~1 in 3 reels, and use it more if analytics favour it): mechanisms and processes
+("why bread goes stale", "how a fridge works"), everyday myths and mistakes, comparisons and "X vs Y", numbers and
+rankings, anything you'd otherwise want a diagram for. **Don't** choose it when the payoff is seeing a REAL thing
+(a weird animal, a place, a historic photo). Those stay photo/footage reels.
+
+**How to write one**: same schema as section 3 (title, genre, format, caption, keywords, sources, …) plus a
+`world`. Scenes use `do` templates **instead of** `img` / `stock` / `broll` / `motion` / `layout`, which are
+rejected for animated reels. Rules:
+- `world.set`: ONE place, seen straight on, **a long empty surface across the bottom third** (counter, desk,
+  shelf, ground, lab bench) and a plain wall/sky above it. Say "the surface is completely empty". No people, no text.
+- `world.props`: 2–6 props, `{"draw": "...", "size": "s|m|l"}`. A prop is ONE object, side or front view,
+  "isolated on a plain flat light grey background" (or "solid dark navy blue background" for white/pale objects).
+  `size`: s = cup/phone, m = loaf/book, l = fridge/person-sized. `"dull": true` for a worn/old variant.
+  **Every prop stands on that one surface**, so they must all plausibly belong there at the same scale: kitchen
+  counter → food, cups, small appliances; floor of a room → furniture, a fridge, a dog. Never mix (a fridge on a
+  counter looks wrong); if the story needs one big thing, draw a small symbolic version ("a small toy-like fridge")
+  or pick a floor-level set. A staging checker (`scripts/anim_check.py`) repairs/flags placement automatically.
+  For a before/after, make two props (e.g. `loaf` + `stale`) and use `swap` or `emerge`.
+- Every scene still has `text`, `hi` and `vo`. `at` = a word from that scene's `vo` (the action lands when it is
+  spoken). Pick the template that SHOWS the line. Vary them: never use the same template 3 times in a row.
+  Scene 0 should be `reveal` (+ `mark: "x"` for a myth). The CTA is `question`.
+- Use `bot` sparingly for the mascot's reactions on key words (`shock` on the twist, `facepalm` on the
+  mistake, `cheer` on the fix). Idle gaps are filled automatically.
+- `music`: playful and light (pizzicato, marimba, soft synth, 90–110 bpm) unless the topic is dark.
+
+Templates (args in brackets are optional):
+  reveal   prop [at] [mark: x|check] [mark_at]        a prop drops onto the surface (x = myth/wrong, check = right)
+  show     props:[a, b] [pulse] [at] [mark] [mark_at]  frame props side by side (new ones drop in); pulse one on a word
+  move     prop  into|next_to  [at]                  prop jumps in an arc into another (vanishes inside) or next to it
+  emerge   prop  from [at]                            `from` shakes, then prop pops out of it
+  swap     from  prop [at] [fx: crumbs]               `from` turns into prop in place (fresh loaf → stale loaf)
+  zoom     on [pattern: crystallize|multiply|scatter] [stage: start|finish|all] [at] [tint: cold|hot] [tint_at] [label]
+           a magnifier over a prop showing what happens inside; "start" then "finish" splits one process over 2 scenes
+  versus   good bad [at_good] [at_bad]                side by side, a tick on one and a cross on the other
+  compare  title rows:[[label, 0..1], ...] [stamp] [at]   bar chart card (biggest = 1)
+  stat     value label [at]                           a big number counts up (value like "50%", "2x", "10,000")
+  steps    items:[..] [at:[word, ...]]                  numbered list card, one item per word cue
+  alert    prop [at]                                  red flash, the prop shakes, the robot panics
+  question [props]                                    thinking bubble — for the CTA
+Any scene may add "extra": [{"fx": "check|x|crumbs|snow|bubble|pulse|shake", "on": prop, "at": word}] and
+"bot": [[word, gesture], ...] (point · shock · cheer · think · eyeroll · nod · wave · facepalm).
+
+Example (`world` and scenes from a finished reel; all the other fields are as in section 3):
+
+```json
+{
+ "world": {
+  "set": "a cozy home kitchen interior seen straight on, very wide panorama, a long empty wooden kitchen counter running across the whole bottom third, plain warm beige tiled wall above the counter, a window with soft daylight on the left, a few hanging plants and shelves with jars high on the wall, the counter top surface is completely empty",
+  "props": {
+   "loaf": {"draw": "a single fresh golden-brown bread loaf with scored top, side view, isolated on a plain flat light grey background", "size": "m"},
+   "stale": {"draw": "a single dry stale bread loaf, pale and cracked with crumbs, slightly shrunken, side view, isolated on a plain flat light grey background", "size": "m", "dull": true},
+   "fridge": {"draw": "a tall retro pastel mint-green two-door refrigerator, front view, closed doors with chrome handles, isolated on a plain flat solid dark navy blue background", "size": "l"},
+   "freezer": {"draw": "a clear zip freezer bag with sliced bread inside covered in white frost and ice crystals, isolated on a plain flat solid dark navy blue background", "size": "m"}
+  }
+ },
+ "scenes": [
+  {"text": "You're Storing Bread Wrong", "hi": "wrong", "vo": "You've been storing your bread wrong this whole time.", "do": "reveal", "prop": "loaf", "mark": "x", "mark_at": "wrong"},
+  {"text": "Bread Goes In The Fridge", "hi": "fridge", "vo": "Most of us put bread in the fridge to keep it fresh longer.", "do": "move", "prop": "loaf", "into": "fridge", "at": "fresh"},
+  {"text": "It Does The Opposite", "hi": "opposite", "vo": "But for bread, the fridge does the exact opposite.", "do": "emerge", "prop": "stale", "from": "fridge", "at": "opposite", "extra": [{"fx": "crumbs", "on": "stale", "at": "opposite"}]},
+  {"text": "Starch Locks Into Crystals", "hi": "crystals", "vo": "Bread goes stale because its starch slowly locks back into hard crystals.", "do": "zoom", "on": "stale", "stage": "start", "at": "crystals", "label": "Starch, zoomed in"},
+  {"text": "Stale In Half The Time", "hi": "half", "vo": "So a loaf in the fridge can go stale in about half the time.", "do": "compare", "title": "Time until bread goes stale", "rows": [["On the counter", 1], ["In the fridge", 0.5]], "stamp": "½ THE TIME"},
+  {"text": "Counter Or Freezer", "hi": "freeze", "vo": "Keep it on the counter for a few days, or freeze it for weeks.", "do": "show", "props": ["loaf", "freezer"], "cues": ["counter", "freeze"], "extra": [{"fx": "check", "on": "loaf", "at": "counter"}, {"fx": "check", "on": "freezer", "at": "freeze"}, {"fx": "snow", "on": "freezer", "at": "freeze"}]}
+ ],
+ "cta": {"text": "Where Does Your Bread Live?", "vo": "So where does your bread live? Tell me below.", "do": "question", "props": ["loaf", "freezer"]}
+}
+```
+
 ## 4. QA editor — self-review, then validate
 
 Before validating, reread your spec as a harsh editor:
