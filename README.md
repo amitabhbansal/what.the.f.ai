@@ -209,7 +209,7 @@ factory/state/coverr.key      output/            (finished reels, optional)
 | No real photos found | Add the Pixabay key (see above) |
 | Reels marked "dropped" | The quality gate found no good visuals even after every fallback — working as intended; the Brain avoids such topics next time |
 | Mac feels slow | Normal while the image / video models / rendering run; they run one at a time. Pause from the dashboard |
-| Factory stops overnight | Keep the Mac plugged in; System Settings → Battery → prevent sleeping when the display is off |
+| Factory stops overnight / jobs take hours | Keep the Mac plugged in and the **lid open** (the display may turn off). The factory keeps the Mac awake itself, but closing a MacBook lid always sleeps it; look for “💤 the Mac slept” in the log |
 
 ---
 

@@ -462,6 +462,29 @@ def show(spec):
 from heavylock import heavy_lock  # noqa: E402  one heavy GPU/RAM job at a time — shared with agents.py and bakeoff.py
 
 
+def _caffeinate(pid):
+    """macOS no-sleep assertion (idle sleep; system sleep on AC) for as long as `pid` lives. Closing the lid still sleeps."""
+    try:
+        return subprocess.Popen(["caffeinate", "-i", "-s", "-w", str(pid)], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        return None
+
+
+_awake = {"p": None}
+
+
+def keep_awake(on):
+    """Hold the no-sleep assertion while the factory has work queued; release it when paused or idle."""
+    p = _awake["p"]
+    if on and (p is None or p.poll() is not None):
+        _awake["p"] = _caffeinate(os.getpid())
+    elif not on and p is not None:
+        if p.poll() is None:
+            p.terminate()
+        _awake["p"] = None
+
+
 def run_heavy(cmd, cwd=ROOT, env=None, timeout=None):
     """Run one heavy job; abort promptly if the factory gets paused."""
     if PAUSED.exists():
@@ -478,7 +501,9 @@ def _run_heavy(cmd, cwd=ROOT, env=None, timeout=None):
         pass
     p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
     current["proc"] = p
-    start = time.time()
+    caff = _caffeinate(p.pid)
+    # monotonic = mach_absolute_time on macOS, which stops while the Mac sleeps: timeouts count awake time only
+    start, wall0 = time.monotonic(), time.time()
     out = []
     try:
         while True:
@@ -491,12 +516,18 @@ def _run_heavy(cmd, cwd=ROOT, env=None, timeout=None):
                     os.killpg(p.pid, signal.SIGTERM)
                     p.wait()
                     raise InterruptedError
-                if timeout and time.time() - start > timeout:
+                if timeout and time.monotonic() - start > timeout:
                     os.killpg(p.pid, signal.SIGTERM)
                     p.wait()
                     raise RuntimeError(f"timeout after {timeout}s: {' '.join(map(str, cmd[:3]))}")
     finally:
         current["proc"] = None
+        if caff:
+            caff.terminate()
+        slept = (time.time() - wall0) - (time.monotonic() - start)
+        if slept > 120:
+            log(f"  💤 the Mac slept {slept / 60:.0f} min during {pathlib.Path(str(cmd[1] if len(cmd) > 1 else cmd[0])).name}"
+                f" — the factory only works while the Mac is awake (lid open)")
     text = "".join(out)
     if p.returncode != 0:
         raise RuntimeError(f"{' '.join(map(str, cmd[:4]))} failed:\n{text[-1500:]}")
@@ -602,7 +633,7 @@ AI_VARIANTS = len(IMAGE_MODELS)  # one take per image model; the Art Director pi
 def add_ai_candidate(slug, i, prompt, seed):
     cd = gen_dir(slug) / "cand"
     cd.mkdir(parents=True, exist_ok=True)
-    t = time.time()
+    t = time.monotonic()
     note(slug, f"🎨 generating {len(IMAGE_MODELS)} AI image takes for scene {i + 1} ("
                + " + ".join(m[1] for m in IMAGE_MODELS) + ")")
     made_n = 0
@@ -624,7 +655,7 @@ def add_ai_candidate(slug, i, prompt, seed):
         save_cands(slug, i, lst)
     if not made_n:
         raise RuntimeError(f"no AI image model produced scene {i + 1}")
-    log(f"  AI image {slug}/{'%02d' % i}: {made_n} takes in {time.time() - t:.0f}s")
+    log(f"  AI image {slug}/{'%02d' % i}: {made_n} takes in {time.monotonic() - t:.0f}s")
 
 
 def add_stock_candidates(slug, i, query, n=4, tier="licensed"):
@@ -974,7 +1005,7 @@ def gen_music(spec):
         raw.parent.mkdir(parents=True, exist_ok=True)
         caption = (f"{spec.get('music', 'curious documentary underscore')}, instrumental background score under a "
                    "narrated short documentary, steady and unobtrusive, no vocals")
-        t = time.time()
+        t = time.monotonic()
         try:
             run_heavy([str(ACE / ".venv" / "bin" / "python"), str(ROOT / "scripts" / "ace_music.py"), str(raw), caption,
                        str(secs), str(sum(map(ord, slug)) % 100000)], timeout=900)
@@ -993,7 +1024,7 @@ def gen_music(spec):
             return False
         finally:
             raw.unlink(missing_ok=True)
-        log(f"  🎵 {slug}: original score composed ({secs:.0f}s) in {time.time() - t:.0f}s")
+        log(f"  🎵 {slug}: original score composed ({secs:.0f}s) in {time.monotonic() - t:.0f}s")
     shutil.copy(cache, proj / "assets" / "music" / "bgm.mp3")
     return True
 
@@ -1102,7 +1133,7 @@ def gen_motion(spec):
             prompt = agents.motion_prompt(img, sc)
         prompt = prompt or "subtle natural motion of what is visible, gentle slow camera push-in"
         progress(slug, step=k, detail=f"🎬 scene {i + 1}: HQ AI animation (~7-8 min) — “{prompt[:70]}”")
-        t = time.time()
+        t = time.monotonic()
         try:
             _ltx(img, prompt, out)
         except RuntimeError as e:
@@ -1120,7 +1151,7 @@ def gen_motion(spec):
         moving.add(i)
         progress(slug, step=k, detail=f"✨ scene {i + 1}: smoothing + sharpening the AI clip (~1.5 min)")
         enh = enhance_clip(out)
-        log(f"  🎬 AI clip {slug}/{'%02d' % i} {time.time() - t:.0f}s ({verdict.get('score')}/10)"
+        log(f"  🎬 AI clip {slug}/{'%02d' % i} {time.monotonic() - t:.0f}s ({verdict.get('score')}/10)"
             + (" · smoothed + sharpened" if enh else ""))
     progress(slug, step=len(plan), detail=f"{len(moving)}/{len(scenes)} scenes move")
     log(f"  🎥 {slug}: {len(moving)}/{len(scenes)} scenes move")
@@ -1647,8 +1678,10 @@ def worker():
                 log(f"janitor error: {e}")
             last_janitor = time.time()
         if PAUSED.exists():
+            keep_awake(False)
             time.sleep(5)
             continue
+        keep_awake(any(any((Q / d).glob("*.json")) for d in ("jobs", "finishing", "ready")))
         try:
             if run_jobs():  # 1) your image-review requests first
                 continue

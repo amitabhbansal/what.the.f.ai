@@ -61,6 +61,10 @@ photos, or approve. Motion clips + render happen only after "✅ All images good
   final QA (black/frozen frames, silences, -14 LUFS loudness, length + the Art Director's look) shown on its
   Ready-to-post card and in runs.jsonl. Quality > speed: 30–60 min per reel is expected. Live per-reel progress:
   `factory/state/progress.json`.
+- Sleep: the worker holds a `caffeinate` no-sleep assertion while work is queued and during every heavy job; job
+  timeouts and logged durations use awake time (`time.monotonic`), and a "💤 the Mac slept" event is logged when a job
+  spans a sleep. Closing the MacBook lid still sleeps the Mac (macOS rule) — the factory then only crawls along in
+  Power Nap wake-ups, so keep the lid open (the display may sleep).
 - Layout: "cinema" (`scripts/layout_cinema.py`) — full-screen media, Instagram-safe captions, SFX (riser, 5 rotating
   whooshes peaking on cuts, bass hit on the payoff scene, ping on the CTA) + IG master.
 - Voice: every reel is narrated by Kokoro `am_michael` (`make_video.PAGE_VOICE`, the user's pick after a blind voice
