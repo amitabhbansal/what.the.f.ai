@@ -1263,7 +1263,7 @@ def qa_staging(spec, mp4, qa):
     meta = json.loads((gen_dir(slug) / "world.json").read_text())
     geo = [f"scene {n} {k} {m}" for n, sev, k, m in anim_check.report(spec, make_video.frames_of(spec), meta) if sev == "error"]
     st = anim_check.vision(spec, mp4, ROOT / "projects" / slug) if __import__("agents").available() else []
-    bad = [x for x in st if x.get("score") is not None and x["score"] < 6]
+    bad = [x for x in st if x.get("score") is not None and x["score"] < 7]
     qa["staging"] = st
     qa["issues"] = qa.get("issues", []) + geo + [f"scene {x['scene']} staging {x['score']}/10: {'; '.join(x['problems'])[:140]}" for x in bad]
     if geo or bad:

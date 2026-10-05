@@ -225,10 +225,29 @@ A second visual style: instead of photos/footage, Z-Image draws ONE flat-vector 
 props; the composition moves them around with camera moves, a magnifier, cards and our robot mascot (who points,
 gasps, facepalms and lip-syncs). Everything is drawn to order, so there's no stock search and no image review.
 
-**When to choose it** (aim for ~1 in 3 reels, and use it more if analytics favour it): mechanisms and processes
-("why bread goes stale", "how a fridge works"), everyday myths and mistakes, comparisons and "X vs Y", numbers and
-rankings, anything you'd otherwise want a diagram for. **Don't** choose it when the payoff is seeing a REAL thing
-(a weird animal, a place, a historic photo). Those stay photo/footage reels.
+**When to choose it — 50/50 test until 2026-10-19**: make every other reel animated (look at the last 6 specs in
+`factory/queue/` + `done/`; if fewer than half have a `world`, write an animated one next). After the 19th, follow
+the "Format comparison" lines in the analytics report (skip rate, avg watch, shares, saves) and tilt the mix toward
+the winner. Route topics by what the payoff needs:
+- **Animated**: the payoff is a MECHANISM you can't film — what happens inside (cells, molecules, the body,
+  physics, chemistry), "why does X happen", everyday myths and mistakes, comparisons, "X vs Y", numbers.
+- **Live footage**: the payoff is SEEING a real thing — a weird animal, a place, a disaster, a record, a historic
+  object. A cartoon of the Darvaza crater is weaker than the crater.
+
+**Make it make sense** (an animated reel lives or dies on being crystal clear — a viewer should never think "what is
+this nonsense?"):
+- **One question, one answer.** Scene 0 asks/claims something people have actually wondered about; the plain answer
+  lands by ~10 s. No second topic.
+- **A causal chain.** Each scene is ONE step of "because → so → which means". If a scene doesn't move the chain,
+  cut it. Say the mechanism in everyday words first ("the starch hardens"), the jargon second, if at all.
+- **The picture IS the line.** Pick the template that literally shows what the voice says at that moment. Cards
+  must match the voice exactly — every item, word and number the voice names is on the card (the validator
+  rejects a `steps` card with fewer items than the line lists).
+- **End with something useful** the viewer can do or tell a friend (store it here, add this, check that). That's
+  what gets saves and shares. Then the question CTA.
+- **25–35 s**, 7–9 scenes. One prop per idea; reuse props instead of introducing new ones late.
+
+**Don't** choose it when the payoff is seeing a REAL thing. Those stay photo/footage reels.
 
 **How to write one**: same schema as section 3 (title, genre, format, caption, keywords, sources, …) plus a
 `world`. Scenes use `do` templates **instead of** `img` / `stock` / `broll` / `motion` / `layout`, which are
@@ -297,6 +316,11 @@ Example (`world` and scenes from a finished reel; all the other fields are as in
 Before validating, reread your spec as a harsh editor:
 
 - Would a stranger stop scrolling at scene 0? Is there a payoff at the end?
+- **Skeptic pass** — read it as a viewer who thinks it's nonsense: is any line vague ("it's complicated", "things
+  happen")? Does each scene follow from the one before? Is any number unsourced? Does every card match its line
+  word-for-word on the items/numbers? Could a 12-year-old repeat the answer after one watch? Fix anything that fails.
+- **First 2 seconds** (our skip rate is 60–85%, so the hook is the #1 lever): the surprising claim AND the strongest
+  visual are on screen in the very first frame — no warm-up, no "did you know", no slow zoom into nothing.
 - Is every claim backed by the sources? Any exaggeration ("scientists say" without a source) → fix or cut.
 - Do the image prompts actually show what the line says? Any prompt likely to produce text, gore, a real
   person, or a logo → rewrite.

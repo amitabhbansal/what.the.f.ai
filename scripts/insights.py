@@ -8,6 +8,8 @@ Setup (once):  .venv/bin/python scripts/insights.py setup <ACCESS_TOKEN>
    The Instagram account must be Professional (Creator or Business).
 Then:          .venv/bin/python scripts/insights.py sync      # fetch reels + metrics, match them to factory videos
                .venv/bin/python scripts/insights.py report    # what worked (used by the brain)
+Posts are matched to factory videos by caption, else by their cover frame (captions are often hand-written), and
+tagged "live" or "animated" so the two formats can be compared.
 The worker runs `sync` automatically every 6 hours when configured. The token is stored only on this Mac
 (factory/state/instagram.json, chmod 600).
 """
@@ -108,6 +110,64 @@ def _factory_videos():
     return out, hist
 
 
+FRAME_HASHES = ST / "frame_hashes.json"
+ANIM_START = "2026-10-05T12:00"  # posts before the animated format existed are all live footage
+
+
+def _dhash(img):
+    from PIL import Image
+    g = img.convert("L").resize((9, 8), Image.LANCZOS)
+    px = list(g.tobytes())
+    return sum(1 << i for i in range(64) if px[(i // 8) * 9 + i % 8] > px[(i // 8) * 9 + i % 8 + 1])
+
+
+def _video_hashes():
+    """dhash of one frame per second of every finished factory video (cached; captions are hand-written, so posts
+    are matched to videos by their cover frame instead)."""
+    import subprocess, tempfile
+    from PIL import Image
+    cache = json.loads(FRAME_HASHES.read_text()) if FRAME_HASHES.exists() else {}
+    vids = {}
+    for mp4 in sorted((ROOT / "output").glob("**/*.mp4"), key=lambda p: p.stat().st_mtime):
+        if "youtube" not in mp4.parts and not mp4.name.endswith(".broll.mp4"):
+            vids[mp4.stem] = mp4
+    for slug, mp4 in vids.items():
+        key = f"{mp4.stat().st_size}:{int(mp4.stat().st_mtime)}"
+        if cache.get(slug, {}).get("key") == key:
+            continue
+        with tempfile.TemporaryDirectory() as td:
+            subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(mp4), "-vf", "fps=2,scale=90:160",
+                            f"{td}/%03d.png"], capture_output=True)
+            hs = [_dhash(Image.open(p)) for p in sorted(pathlib.Path(td).glob("*.png"))]
+        cover = mp4.with_suffix(".cover.jpg")
+        if cover.exists():
+            hs.append(_dhash(Image.open(cover)))
+        cache[slug] = {"key": key, "h": hs}
+    FRAME_HASHES.write_text(json.dumps(cache))
+    return {s: v["h"] for s, v in cache.items() if s in vids}
+
+
+def _match_thumb(url, hashes):
+    import io
+    from PIL import Image
+    try:
+        with urllib.request.urlopen(url, timeout=40) as r:
+            h = _dhash(Image.open(io.BytesIO(r.read())))
+    except Exception:
+        return None
+    best = min(((min(bin(h ^ x).count("1") for x in hs), s) for s, hs in hashes.items() if hs), default=(99, None))
+    return best[1] if best[0] <= 8 else None
+
+
+def kind_of(slug):
+    """'animated' (flat-vector world) or 'live' (footage/AI clips) — for comparing the two formats."""
+    sp = ROOT / "specs" / f"{slug}.json"
+    try:
+        return "animated" if json.loads(sp.read_text()).get("world") else "live"
+    except Exception:
+        return "?"
+
+
 def _metrics(media_id):
     try:
         d = _get(f"{media_id}/insights", metric=",".join(METRICS))
@@ -131,20 +191,42 @@ def sync():
     refresh()
     cfg = json.loads(CFG.read_text())
     owner = "me" if cfg.get("mode") == "instagram" else cfg["ig_user_id"]
-    media = _get(f"{owner}/media", fields="id,caption,media_product_type,timestamp,permalink,like_count,comments_count",
+    media = _get(f"{owner}/media", fields="id,caption,media_product_type,timestamp,permalink,like_count,comments_count,thumbnail_url",
                  limit=50).get("data", [])
     captions, hist = _factory_videos()
     data = json.loads(DATA.read_text()) if DATA.exists() else {}
+    known = {d.get("media_id"): s for s, d in data.items() if not s.startswith("ig-")}
+    hashes = None
     n = 0
     for m in media:
         if m.get("media_product_type") != "REELS":
             continue
         cap = _norm(m.get("caption"))
-        slug = next((s for s, c in captions.items() if c and cap.startswith(c[:60])), None) or f"ig-{m['id']}"
+        slug = known.get(m["id"]) or next((s for s, c in captions.items() if c and cap.startswith(c[:60])), None)
+        if not slug and m.get("thumbnail_url"):
+            hashes = hashes if hashes is not None else _video_hashes()
+            slug = _match_thumb(m["thumbnail_url"], hashes)
+        slug = slug or f"ig-{m['id']}"
+        if not slug.startswith("ig-"):
+            data.pop(f"ig-{m['id']}", None)
         met = _metrics(m["id"])
         h = hist.get(slug, {})
+        if not h.get("seconds") and not slug.startswith("ig-"):
+            mp4 = next(iter(sorted((ROOT / "output").glob(f"**/{slug}.mp4"))), None)
+            if mp4:
+                import subprocess
+                dur = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(mp4)],
+                                     capture_output=True, text=True).stdout.strip()
+                h = {**h, "seconds": round(float(dur), 1)} if dur else h
+        spec_genre = "?"
+        if not h.get("genre") and not slug.startswith("ig-"):
+            try:
+                spec_genre = json.loads((ROOT / "specs" / f"{slug}.json").read_text()).get("genre") or "?"
+            except Exception:
+                pass
         data[slug] = {"media_id": m["id"], "permalink": m.get("permalink"), "posted": m.get("timestamp"),
-                      "title": h.get("title", (m.get("caption") or "")[:80]), "genre": h.get("genre", "?"),
+                      "title": h.get("title", (m.get("caption") or "")[:80]), "genre": h.get("genre", spec_genre),
+                      "kind": kind_of(slug) if not slug.startswith("ig-") else ("live" if (m.get("timestamp") or "") < ANIM_START else "?"),
                       "seconds": h.get("seconds"), "metrics": met, "synced": time.strftime("%Y-%m-%d %H:%M")}
         n += 1
     DATA.write_text(json.dumps(data, indent=1))
@@ -165,6 +247,17 @@ def report(top=8):
                          watch_pct=round(100 * awt / dur) if dur else None, skip=m.get("reels_skip_rate"),
                          shares=m.get("shares") or 0, saves=m.get("saved") or 0))
     rows.sort(key=lambda r: (r["watch_pct"] or 0, r["views"]), reverse=True)
+    kinds = {}
+    for slug, d in json.loads(DATA.read_text()).items():
+        kinds.setdefault(d.get("kind", "?"), []).append(d["metrics"])
+    if set(kinds) - {"?"}:
+        print("Format comparison (live footage vs animated explainer):")
+        for k, ms in sorted(kinds.items()):
+            if k == "?":
+                continue
+            av = lambda f: sum((m.get(f) or 0) for m in ms) / len(ms)
+            print(f"  {k:9s} {len(ms):3d} reels · {av('views'):.0f} views · {av('ig_reels_avg_watch_time') / 1000:.1f}s avg watch · "
+                  f"skip {av('reels_skip_rate'):.0f}% · {av('shares'):.1f} shares · {av('saved'):.1f} saves")
     print("Reels ranked by % watched (avg watch time ÷ length). Do more of the top, less of the bottom.")
     show = rows[:top] + [None] + rows[-top:] if len(rows) > 2 * top else rows
     for r in show:

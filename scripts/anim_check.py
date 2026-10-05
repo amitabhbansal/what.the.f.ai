@@ -190,11 +190,14 @@ def judge_scene(frame_jpg, line, objects):
     img = base64.b64encode(pathlib.Path(frame_jpg).read_bytes()).decode()
     prompt = f"""You check the STAGING of one frame from a flat-vector animated explainer reel (9:16). A small white robot
 mascot at the bottom-left and white captions in the lower middle are always there — ignore them unless something covers them.
+A round magnifier bubble labelled "... zoomed in" is a callout and is MEANT to float above its object — don't flag that.
 The narrator is saying: "{line}". The objects in this scene should be: {objects}.
 Does the placement make physical and visual sense? Problems to look for: an object floating in the air or sunk into
 another surface, an object standing somewhere it couldn't (e.g. inside a wall, in front of a counter's cabinet doors),
 objects overlapping each other or the robot, an object cut off by the frame edge, a stray half-visible object, an object
 hidden behind text or a card, scale that makes no sense next to the others, the scene not showing what the line says.
+If a card or list is shown, it must match the narration exactly: the narrator lists 3 things but the card shows 2, or
+different words/numbers, is a real problem (score 6 or less).
 List only problems you actually see (short). Score 0–10 (8+ = makes sense, 5 or less = clearly odd). Reply as JSON."""
     try:
         r = json.loads(agents._chat(prompt, img, STAGING_SCHEMA, timeout=300))
@@ -214,7 +217,7 @@ def vision(spec, mp4, proj):
             t0 = starts[i] if i < len(starts) else starts[-1]
             t1 = starts[i + 1] if i + 1 < len(starts) else t0 + 3
             jpg = pathlib.Path(td) / f"{i}.jpg"
-            subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", f"{t0 + 0.8 * (t1 - t0):.2f}", "-i", str(mp4),
+            subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", f"{max(t0 + 0.6 * (t1 - t0), t1 - 0.3):.2f}", "-i", str(mp4),
                             "-frames:v", "1", "-vf", "scale=540:-2", "-q:v", "3", str(jpg)], capture_output=True)
             if not jpg.exists():
                 continue

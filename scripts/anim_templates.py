@@ -24,7 +24,7 @@ Templates (args in brackets are optional):
 Any scene may add "extra": [{"fx": "check|x|crumbs|snow|bubble|pulse|shake", "on": prop, "at": word}] and
 "bot": [[word, gesture], ...] (point · shock · cheer · think · eyeroll · nod · wave · facepalm).
 """
-import copy, json, pathlib
+import copy, json, pathlib, re
 import anim_check
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -340,4 +340,12 @@ def check(spec):
         for r in refs:
             if r and r not in props:
                 errs.append(f"scene {i}: unknown prop {r!r} (define it in world.props)")
+        if do == "steps" and isinstance(sc.get("items"), list):
+            # a card must list exactly what the voice lists ("add lemon, dunk in salt water, or keep them cold" = 3)
+            parts = [p for p in re.split(r",|;|\bor\b|\band\b|\bthen\b", sc.get("vo", "")) if len(p.split()) >= 2]
+            if len(parts) > len(sc["items"]) and len(parts) <= 6:
+                errs.append(f"scene {i}: the line lists ~{len(parts)} things but the steps card shows {len(sc['items'])} "
+                            "— put every one the voice names on the card (or cut it from the line)")
+            if isinstance(sc.get("at"), list) and len(sc["at"]) != len(sc["items"]):
+                errs.append(f"scene {i}: steps 'at' needs one cue word per item ({len(sc['items'])})")
     return errs

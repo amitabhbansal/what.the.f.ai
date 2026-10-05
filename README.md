@@ -165,7 +165,7 @@ Copilot Strategist (daily) reads Instagram analytics → steers the next ideas
 | `scripts/agents.py` | Art Director / Fixer / motion-prompt agents (local Ollama vision model) |
 | `scripts/stock.py` | free photo + footage search |
 | `scripts/dashboard.py` | the dashboard |
-| `scripts/insights.py` | Instagram analytics |
+| `scripts/insights.py` | Instagram analytics (posts matched to videos by cover frame, tagged live/animated) |
 | `scripts/carousel.py` | turns a finished reel into an Instagram carousel |
 | `factory/state/runs.jsonl`, `errors.log`, `events.log` | monitoring: one report per reel, full tracebacks, event log (not in git) |
 | `factory/brain/` | the agents' playbooks, strategy, brand, genres, automation definitions |
@@ -181,7 +181,7 @@ Copilot Strategist (daily) reads Instagram analytics → steers the next ideas
 .venv/bin/python scripts/factory.py dashboard     # (re)start only the dashboard
 .venv/bin/python scripts/factory.py proposals     # list ideas waiting for you
 .venv/bin/python scripts/factory.py approve all   # approve every waiting idea
-.venv/bin/python scripts/insights.py report       # Instagram performance table
+.venv/bin/python scripts/insights.py report       # Instagram performance table + live vs animated comparison
 .venv/bin/python scripts/factory.py health        # monitoring: outcomes, timings, sources, errors, alerts
 ```
 
