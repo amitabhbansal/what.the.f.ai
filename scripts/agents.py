@@ -127,12 +127,13 @@ def locate(path, line):
 
 JUDGE_SCHEMA = {"type": "object", "properties": {
     "subject_shown": {"type": "string"},
+    "wrong_main_subject": {"type": "boolean"},
     "matches_line": {"type": "integer", "minimum": 0, "maximum": 10},
     "visual_quality": {"type": "integer", "minimum": 0, "maximum": 10},
     "has_overlay_text_or_watermark": {"type": "boolean"},
     "distorted_or_wrong_anatomy": {"type": "boolean"},
     "reason": {"type": "string"}},
-    "required": ["subject_shown", "matches_line", "visual_quality", "has_overlay_text_or_watermark", "distorted_or_wrong_anatomy", "reason"]}
+    "required": ["subject_shown", "wrong_main_subject", "matches_line", "visual_quality", "has_overlay_text_or_watermark", "distorted_or_wrong_anatomy", "reason"]}
 
 
 VIDEO_GLITCH = """ — in ANY of the 3 frames,
@@ -154,7 +155,11 @@ On-screen headline: "{scene.get('text', '')}"
 Narration for this scene: "{scene.get('vo', '')}"
 Intended visual: "{scene.get('img') or intent}"
 
-Look at the image carefully. First say in a few words what it actually shows (subject_shown). Then rate:
+Look at the image carefully. First say in a few words what it actually shows (subject_shown). Then:
+- wrong_main_subject: true if the most prominent living thing / object in view is a DIFFERENT species, person or thing
+  than the one this video and line are about (e.g. a crab beside a burrow in a video about a mudskipper fish, a dog in
+  a video about wolves). A habitat shot with no animal at all is not "wrong" — rate it with matches_line instead.
+Then rate:
 - matches_line (0-10): does it clearly show the SPECIFIC subject the narration talks about? 0 = unrelated
   (e.g. a train when the line is about the bird "emu"), 5 = loosely related / generic, 8+ = a viewer immediately gets it.
   Judge the subject, not the exact moment: a real photo of the specific place, animal, object or event this video is
@@ -184,6 +189,8 @@ Give a short reason (max 15 words). Reply as JSON."""
         score -= 3
     if r["matches_line"] <= 3:
         score = min(score, r["matches_line"])
+    if r.get("wrong_main_subject"):  # the mudskipper reel's "lives in a mud burrow" slide showed a crab at 7.5/10
+        score = min(score, 2.0)
     # a −2.5 penalty still let 8/10 stamped stills pass (bakeoff judge_wm), so a watermark is a hard reject
     if r["has_overlay_text_or_watermark"]:
         score = min(score, 2.0)

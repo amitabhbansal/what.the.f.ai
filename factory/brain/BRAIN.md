@@ -214,7 +214,8 @@ Writing rules (the validator enforces most of them):
 - `stock` queries: 2–4 plain keywords naming the subject + disambiguate when a word has another meaning
   ("emu bird running", not "emu running" — EMU is also a train). For real historic subjects (people, events, old
   equipment, paintings) Wikimedia Commons public-domain images are searched — use the real name ("Napoleon Bonaparte
-  portrait", "Lewis machine gun 1930s").
+  portrait", "Lewis machine gun 1930s"). Always include the video's subject itself, even for habitat/behaviour lines
+  ("mudskipper in mud burrow", not "mudflat burrow mangrove swamp" — that returned a crab).
 - Make every `img` prompt **literal and concrete** — describe exactly what the viewer must see to understand the
   line (the user checks every image before the video is made and rejects ones that don't match). Avoid abstract
   wording like "fast moving object" or "concept of…"; name the subject, its action, and the setting.
