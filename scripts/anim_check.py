@@ -20,6 +20,7 @@ TITLE = (60, 90, 1000, 330)          # hook headline (scene 0)
 CARD = (72, 290, 930, 800)           # compare / stat / steps card
 CARD_FX = ("compare", "stat", "steps")
 FX_BOX = {"stamp-x": (-190, -190, 380, 380), "check": (-85, -85, 170, 170), "bubble": (-150, -80, 300, 150)}  # world px, as layout_anim draws them
+BOT_BUBBLE = (20, 570, 320, 720)  # screen px: the CTA thought bubble above the robot's head (layout_anim draws it)
 MIN_H, MAX_H = 150, 960              # readable on a phone ↔ not swallowing the frame
 
 
@@ -104,7 +105,12 @@ def issues(anim, meta, idx=1, keep=(), bot=True):
         if when == "end":
             X, Y, Z = _gsap(cam, meta, bot)
             for b in anim.get("beats", []):
-                if b.get("fx") not in FX_BOX or not b.get("at"):
+                if b.get("fx") == "bubble" and b.get("at") == "bot":  # screen-space thought bubble over the robot
+                    for k2, pb in bx.items():
+                        if _inter(BOT_BUBBLE, pb) > 0.04 * _area(BOT_BUBBLE):
+                            found[(k2, "bubble")] = ("error", k2, "is covered by the robot's thought bubble")
+                    continue
+                if b.get("fx") not in FX_BOX or not isinstance(b.get("at"), list):
                     continue
                 dx, dy, w, h = FX_BOX[b["fx"]]
                 ax, ay = b["at"]

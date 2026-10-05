@@ -219,20 +219,32 @@ Writing rules (the validator enforces most of them):
   "cold slow ambient drone, deep strings, sparse piano, tense, 70 bpm". Still pick a `music_file` whose name matches
   the mood — it is the fallback bed.
 
-## 3b. Animated explainer reels (flat-vector world + robot mascot)
+## 3b. Animated explainer reels (drawn world + robot mascot)
 
-A second visual style: instead of photos/footage, Z-Image draws ONE flat-vector set (the "world") and a few cut-out
-props; the composition moves them around with camera moves, a magnifier, cards and our robot mascot (who points,
-gasps, facepalms and lip-syncs). Everything is drawn to order, so there's no stock search and no image review.
+A second visual style: instead of photos/footage, Z-Image draws ONE set (the "world") and a few cut-out props in a
+chosen art style (the "look"); the composition moves them around with camera moves, a magnifier, cards and our robot
+mascot (who points, gasps, facepalms and lip-syncs). Everything is drawn to order, so there's no stock search.
 
-**When to choose it — 50/50 test until 2026-10-19**: make every other reel animated (look at the last 6 specs in
-`factory/queue/` + `done/`; if fewer than half have a `world`, write an animated one next). After the 19th, follow
-the "Format comparison" lines in the analytics report (skip rate, avg watch, shares, saves) and tilt the mix toward
-the winner. Route topics by what the payoff needs:
-- **Animated**: the payoff is a MECHANISM you can't film — what happens inside (cells, molecules, the body,
-  physics, chemistry), "why does X happen", everyday myths and mistakes, comparisons, "X vs Y", numbers.
-- **Live footage**: the payoff is SEEING a real thing — a weird animal, a place, a disaster, a record, a historic
-  object. A cartoon of the Darvaza crater is weaker than the crater.
+**Choosing the format — the content decides, not a quota.** Ask one question: *can the payoff be SHOWN with real
+footage or photos that exist (Pexels/Pixabay/Wikimedia/LTX)?*
+- **Yes → live-footage reel** (section 3). Animals, places, disasters, records, objects, history with photos. Real
+  beats drawn: a cartoon of the Darvaza crater is weaker than the crater. This is the default.
+- **No → animated reel.** The payoff happens where no camera can go: inside cells, molecules, the body, a chemical
+  reaction, physics forces, the brain, deep time — or it's a process/comparison that only makes sense as a diagram.
+  Spec field `why_animated` (required, one sentence) says why footage can't show it; the validator rejects specs
+  without it. If you can't write it honestly, make a live reel.
+A mechanism topic usually ends up ~1 in 3 reels; the analytics report's "Format comparison" (skip, avg watch, shares,
+saves) then tells us whether to hunt for more of them.
+
+**Never look like a template.** The validator compares an animated spec with the last few animated reels (made or
+queued) and rejects:
+- the same `world.look` as either of the last 2 — rotate through `flat`, `paper`, `clay`, `storybook`, `retro`,
+  `comic` (each also restyles the cards);
+- the same kind of place as the last 3 (kitchen again, desk again) or a near-identical set description;
+- the same scene structure (template sequence ≥60% alike) as the last 3, or the same opening template as the last.
+Pick the place from the story (a bathroom for teeth, a garden for plants, a lab bench for chemistry, a forest floor
+for fungi, a garage for engines…), not the default kitchen. Open with whatever hits hardest for THIS story: an
+`alert`, a `stat`, a `versus`, a `swap`, a `reveal`.
 
 **Make it make sense** (an animated reel lives or dies on being crystal clear — a viewer should never think "what is
 this nonsense?"):
@@ -240,18 +252,21 @@ this nonsense?"):
   lands by ~10 s. No second topic.
 - **A causal chain.** Each scene is ONE step of "because → so → which means". If a scene doesn't move the chain,
   cut it. Say the mechanism in everyday words first ("the starch hardens"), the jargon second, if at all.
-- **The picture IS the line.** Pick the template that literally shows what the voice says at that moment. Cards
-  must match the voice exactly — every item, word and number the voice names is on the card (the validator
-  rejects a `steps` card with fewer items than the line lists).
+- **The picture IS the line.** Pick the template that literally shows what the voice says at that moment, in the
+  state the voice describes: "that brown on a cut apple" needs the brown half-apple on screen, not a whole red
+  one. Make a separate prop for each state the story names (whole / cut / brown). The validator rejects a scene
+  whose line says brown/cut/melted/frozen/stale/burnt/broken/… when nothing shown is drawn that way. Cards must
+  match the voice exactly — every item, word and number the voice names is on the card.
+- **Marks and bubbles go where they mean something**: ✗ on the myth, ✓ on the fix. The CTA's thinking bubble
+  belongs to the robot (it's wondering) — the template puts it there; CTA props are the ones the question is about.
 - **End with something useful** the viewer can do or tell a friend (store it here, add this, check that). That's
   what gets saves and shares. Then the question CTA.
 - **25–35 s**, 7–9 scenes. One prop per idea; reuse props instead of introducing new ones late.
 
-**Don't** choose it when the payoff is seeing a REAL thing. Those stay photo/footage reels.
-
 **How to write one**: same schema as section 3 (title, genre, format, caption, keywords, sources, …) plus a
 `world`. Scenes use `do` templates **instead of** `img` / `stock` / `broll` / `motion` / `layout`, which are
 rejected for animated reels. Rules:
+- `world.look`: one of `flat | paper | clay | storybook | retro | comic` (different from the last 2 animated reels).
 - `world.set`: ONE place, seen straight on, **a long empty surface across the bottom third** (counter, desk,
   shelf, ground, lab bench) and a plain wall/sky above it. Say "the surface is completely empty". No people, no text.
 - `world.props`: 2–6 props, `{"draw": "...", "size": "s|m|l"}`. A prop is ONE object, side or front view,
@@ -264,7 +279,8 @@ rejected for animated reels. Rules:
   For a before/after, make two props (e.g. `loaf` + `stale`) and use `swap` or `emerge`.
 - Every scene still has `text`, `hi` and `vo`. `at` = a word from that scene's `vo` (the action lands when it is
   spoken). Pick the template that SHOWS the line. Vary them: never use the same template 3 times in a row.
-  Scene 0 should be `reveal` (+ `mark: "x"` for a myth). The CTA is `question`.
+  Scene 0 shows the hook's subject in the state the line describes (`reveal` + `mark: "x"` for a myth, or `alert`,
+  `stat`, `versus`, `swap` — vary it). The CTA is `question`.
 - Use `bot` sparingly for the mascot's reactions on key words (`shock` on the twist, `facepalm` on the
   mistake, `cheer` on the fix). Idle gaps are filled automatically.
 - `music`: playful and light (pizzicato, marimba, soft synth, 90–110 bpm) unless the topic is dark.
@@ -286,11 +302,14 @@ Templates (args in brackets are optional):
 Any scene may add "extra": [{"fx": "check|x|crumbs|snow|bubble|pulse|shake", "on": prop, "at": word}] and
 "bot": [[word, gesture], ...] (point · shock · cheer · think · eyeroll · nod · wave · facepalm).
 
-Example (`world` and scenes from a finished reel; all the other fields are as in section 3):
+Example (`world` and scenes from a finished reel; all the other fields are as in section 3). It shows the JSON
+shape only — do NOT reuse its kitchen, look or scene order (the validator will reject a copy):
 
 ```json
 {
+ "why_animated": "The payoff is starch molecules re-crystallising inside the bread, which no camera can film.",
  "world": {
+  "look": "flat",
   "set": "a cozy home kitchen interior seen straight on, very wide panorama, a long empty wooden kitchen counter running across the whole bottom third, plain warm beige tiled wall above the counter, a window with soft daylight on the left, a few hanging plants and shelves with jars high on the wall, the counter top surface is completely empty",
   "props": {
    "loaf": {"draw": "a single fresh golden-brown bread loaf with scored top, side view, isolated on a plain flat light grey background", "size": "m"},

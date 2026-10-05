@@ -141,7 +141,8 @@ Copilot Brain (hourly)  ──►  ideas  ──►  YOU approve  ──►  que
                                                             │
              ┌──────────── your Mac (all local, free) ──────┘
              ▼
-  Animated explainers (~1 in 3): Z-Image draws one flat-vector world + cut-out props, a robot mascot narrates (60 fps)
+  Animated explainers (only when footage can't show the payoff): Z-Image draws a world + props in a rotating look
+  (flat, paper, clay, storybook, retro, comic), a robot mascot narrates (60 fps)
   Scout: real photos + stock footage (Pixabay, Coverr, Wikimedia, NASA, Openverse, web)  ← runs in parallel
   Art Director (local vision AI): scores every photo / clip / AI image 0–10, retries weak scenes
   AI images (Z-Image Turbo + FLUX.2 Klein, one take each): only when no real photo fits

@@ -36,6 +36,37 @@ GAP = 40
 SURFACE_Y = 1090                 # screen y where the surface sits (just above the captions band)
 FX_OUT = {"x": "stamp-x", "check": "check", "crumbs": "crumbs", "snow": "snow", "bubble": "bubble"}
 
+# Art directions for animated reels: what Z-Image draws (style) + the matching card palette. world.look picks one;
+# consecutive animated reels must use different looks and settings, so the page never feels like one template.
+_NO = ", no text, no letters, no watermark"
+LOOKS = {
+    "flat": {"style": "flat vector illustration, modern 2D motion-graphics explainer style, clean geometric shapes, subtle soft "
+                      "gradients and soft shadows, muted harmonious palette, crisp edges, no outlines" + _NO,
+             "card": {"bg": "#FFF8EC", "ink": "#2B211A", "sub": "#8A7766", "track": "#EADFCF", "radius": 36, "border": "none"}},
+    "paper": {"style": "layered paper cut-out craft illustration, handmade paper collage with visible paper texture and fibres, "
+                       "soft drop shadows between the paper layers, warm natural colours" + _NO,
+              "card": {"bg": "#F3E6CF", "ink": "#3B2A1A", "sub": "#8C6E4E", "track": "#E2CFAE", "radius": 8, "border": "3px solid #3B2A1A"}},
+    "clay": {"style": "soft 3D claymation style, cute plasticine clay models, rounded chunky shapes, subtle fingerprint texture, "
+                      "soft studio lighting, pastel colours" + _NO,
+             "card": {"bg": "#FFFFFF", "ink": "#2D2A4A", "sub": "#8B86B5", "track": "#ECEAF7", "radius": 48, "border": "none"}},
+    "storybook": {"style": "children's storybook illustration, soft watercolour washes with gentle ink linework, visible paper grain, "
+                           "warm cosy palette" + _NO,
+                  "card": {"bg": "#FBF5E8", "ink": "#33302B", "sub": "#7A8C6E", "track": "#E9E0CC", "radius": 24, "border": "2px solid #33302B"}},
+    "retro": {"style": "1960s mid-century modern illustration, retro risograph print look, grainy texture, limited palette of burnt "
+                       "orange, teal and mustard yellow, flat bold shapes" + _NO,
+              "card": {"bg": "#F6EAD3", "ink": "#2E2A24", "sub": "#C2562F", "track": "#E6D3AE", "radius": 20, "border": "none"}},
+    "comic": {"style": "bold comic book illustration, thick black ink outlines, halftone dot shading, vivid saturated primary colours, "
+                       "dynamic pop-art look" + _NO,
+              "card": {"bg": "#FFFFFF", "ink": "#111111", "sub": "#E5322D", "track": "#E8E8E8", "radius": 6, "border": "5px solid #111111"}},
+}
+
+# words in a line that describe how something LOOKS — the prop shown at that moment must be drawn that way
+STATES = [("brown", "browning", "browned", "oxidized", "oxidised", "rusty"), ("cut", "slice", "sliced", "slices", "halved", "chopped"),
+          ("stale",), ("melt", "melted", "melting", "melts"), ("frozen", "freeze", "frost", "frosty", "icy"),
+          ("rotten", "rot", "rots", "mould", "mold", "moldy", "mouldy"), ("burnt", "burned", "charred"),
+          ("broken", "cracked", "shattered", "smashed"), ("empty",), ("wet", "soggy"), ("glowing", "glows", "glow"),
+          ("boiling", "boils", "bubbling"), ("wilted", "wilting", "wilts"), ("dead", "died")]
+
 
 class World:
     def __init__(self, spec, meta, bot=True):
@@ -239,7 +270,10 @@ def expand_scene(W, sc, n, prev_names, last):
         for p in ps:
             need(p)
         focus = ps
-        if ps:
+        if W.spec.get("mascot", True) is not False:  # the robot is the one wondering — never a bubble on a prop
+            beats.append({"t": 0.4, "fx": "bubble", "at": "bot"})
+            bot.append([0.4, "think"])
+        elif ps:
             beats.append({"t": 0.4, "fx": "bubble", "at": W.at(ps[-1], "bubble")})
     else:
         raise ValueError(f"unknown template {do!r} (one of {', '.join(TEMPLATES)})")
@@ -348,4 +382,78 @@ def check(spec):
                             "— put every one the voice names on the card (or cut it from the line)")
             if isinstance(sc.get("at"), list) and len(sc["at"]) != len(sc["items"]):
                 errs.append(f"scene {i}: steps 'at' needs one cue word per item ({len(sc['items'])})")
+        shown = {"reveal": ["prop"], "show": ["props"], "move": ["prop", "into", "next_to"], "emerge": ["prop", "from"],
+                 "swap": ["prop"], "versus": ["good", "bad"], "alert": ["prop"], "question": ["props"]}.get(do)
+        if shown:
+            names = [x for k in shown for x in (sc.get(k) if isinstance(sc.get(k), list) else [sc.get(k)]) if x in props]
+            names += [e.get("on") for e in sc.get("extra") or [] if e.get("on") in props]
+            drawn = set(re.findall(r"[a-z]+", " ".join(((props[n] if isinstance(props[n], str) else props[n].get("draw", "")) + " " + n)
+                                                          for n in names).lower()))
+            said = set(re.findall(r"[a-z]+", sc.get("vo", "").lower()))
+            for group in STATES:
+                if names and said & set(group) and not drawn & set(group):
+                    errs.append(f"scene {i}: the voice says '{sorted(said & set(group))[0]}' but nothing shown ({', '.join(names)}) "
+                                f"is drawn that way — show a prop in that state (the picture must match the line)")
+    w = spec.get("world") or {}
+    if w.get("look", "flat") not in LOOKS:
+        errs.append(f"world.look must be one of {', '.join(LOOKS)}")
+    if len(str(spec.get("why_animated", "")).split()) < 6:
+        errs.append("why_animated: say in one sentence why this can't be shown with real footage/photos "
+                    "(if it can, make a normal footage reel instead)")
+    errs += variety(spec)
     return errs
+
+
+PLACES = ("kitchen", "bathroom", "bedroom", "living", "office", "desk", "lab", "laboratory", "classroom", "garage", "garden",
+          "beach", "forest", "street", "ocean", "underwater", "space", "desert", "mountain", "farm", "cafe", "restaurant",
+          "supermarket", "workshop", "hospital", "park", "pool", "cave", "museum", "library", "attic", "basement", "playground")
+_STOP = set("a an the of and with in on at to from its it is seen straight very wide panorama long empty running across whole "
+            "bottom third top surface completely plain above below few some soft light left right one two".split())
+
+
+def _words(s):
+    return {x for x in re.findall(r"[a-z]+", s.lower()) if x not in _STOP and len(x) > 2}
+
+
+def recent_animated(slug, n=4):
+    """The last n other animated specs (made or queued), newest first."""
+    paths = list((ROOT / "specs").glob("*.json"))
+    for q in ("proposed", "ready", "producing", "done"):
+        paths += list((ROOT / "factory" / "queue" / q).glob("*.json"))
+    seen, out = set(), []
+    for p in sorted(paths, key=lambda p: p.stat().st_mtime, reverse=True):
+        try:
+            d = json.loads(p.read_text())
+        except Exception:
+            continue
+        key = d.get("slug") or p.stem
+        if key == slug or key in seen:
+            continue
+        seen.add(key)
+        if d.get("world"):
+            out.append(d)
+        if len(out) >= n:
+            break
+    return out
+
+
+def variety(spec, recent=None):
+    """Errors when this animated reel would look like a recent one (same look, same place, same scene structure)."""
+    import difflib
+    recent = recent_animated(spec.get("slug", "")) if recent is None else recent
+    errs, w = [], spec.get("world") or {}
+    seq = [s.get("do") for s in spec.get("scenes", [])] + ["question"]
+    places = {p for p in PLACES if p in _words(w.get("set", ""))}
+    for k, r in enumerate(recent):
+        rw, rseq = r["world"], [s.get("do") for s in r.get("scenes", [])] + ["question"]
+        if k < 2 and w.get("look", "flat") == rw.get("look", "flat"):
+            errs.append(f"world.look '{w.get('look', 'flat')}' was used by '{r['slug']}' — pick a different look")
+        same = places & {p for p in PLACES if p in _words(rw.get("set", ""))}
+        a, b = _words(w.get("set", "")), _words(rw.get("set", ""))
+        if k < 3 and (same or (a and b and len(a & b) / len(a | b) >= 0.3)):
+            errs.append(f"world.set looks like '{r['slug']}' ({', '.join(sorted(same)) or 'similar description'}) — choose a different place")
+        if k < 3 and difflib.SequenceMatcher(None, seq, rseq).ratio() >= 0.6:
+            errs.append(f"scene templates follow the same pattern as '{r['slug']}' ({' → '.join(rseq)}) — restructure the story")
+        if k == 0 and seq and rseq and seq[0] == rseq[0]:
+            errs.append(f"scene 0 opens with '{seq[0]}' like '{r['slug']}' — open differently")
+    return list(dict.fromkeys(errs))

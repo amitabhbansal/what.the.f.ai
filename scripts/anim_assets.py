@@ -1,4 +1,5 @@
-"""Assets for an animated reel (any spec with a "world"): one wide flat-vector set + cut-out props, one house style.
+"""Assets for an animated reel (any spec with a "world"): one wide set + cut-out props in the reel's look
+(world.look → anim_templates.LOOKS: flat, paper, clay, storybook, retro, comic).
 
   .venv/bin/python scripts/anim_assets.py specs/<slug>.json [--redo NAME ...]     (NAME = world | a prop name)
 
@@ -23,8 +24,12 @@ ROOT = factory.ROOT
 ZIMG = factory.IMAGE_MODELS[0][2]
 ESRGAN = ROOT / ".tools" / "realesrgan" / "realesrgan-ncnn-vulkan"
 WORLD_W, WORLD_H, PAD = 2240, 1920, 800  # pad: room below the surface so wide shots can lift it above the captions
-STYLE = ("flat vector illustration, modern 2D motion-graphics explainer style, clean geometric shapes, subtle soft "
-         "gradients and soft shadows, muted harmonious palette, crisp edges, no outlines, no text, no letters, no watermark")
+import anim_templates  # noqa: E402
+
+
+def style(W):
+    """The art direction: world.style overrides; else the look's prompt (anim_templates.LOOKS, default flat)."""
+    return W.get("style") or anim_templates.LOOKS.get(W.get("look", "flat"), anim_templates.LOOKS["flat"])["style"]
 KEY_BG = "isolated on a plain flat solid magenta (#FF00FF) background, nothing else in frame"
 REDO = set()
 MANUAL = {"on": True}  # CLI one-offs run even while the factory is paused; factory jobs respect PAUSED
@@ -57,7 +62,7 @@ def world(spec, gen, seed):
     (gen / "src").mkdir(exist_ok=True)
     raw, up = gen / "src" / "world.png", gen / "src" / "world.up.png"
     if not raw.exists() or "world" in REDO:
-        zimage(f"{W.get('set') or W['bg']}. {W.get('style', STYLE)}", raw, 1344, 1152, seed)  # 7:6 like 2240x1920
+        zimage(f"{W.get('set') or W['bg']}. {style(W)}", raw, 1344, 1152, seed)  # 7:6 like 2240x1920
     src = raw
     if ESRGAN.exists():
         factory.run_heavy([str(ESRGAN), "-i", str(raw), "-o", str(up), "-m", str(ESRGAN.parent / "models"),
@@ -151,7 +156,7 @@ def prop(spec, gen, name, seed, tries=3):
     why = ""
     for k in range(tries):
         if k or not raw.exists() or name in REDO:
-            zimage(f"{desc}, {KEY_BG}. {W.get('style', STYLE)}", raw, 896, 896, seed + 7919 * k)
+            zimage(f"{desc}, {KEY_BG}. {style(W)}", raw, 896, 896, seed + 7919 * k)
         im = chroma_key(Image.open(raw))
         ok, why = cut_ok(im)
         if ok:

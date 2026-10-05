@@ -104,6 +104,8 @@ def frame(spec, f, dur, words, proj_dir, prev_cam, step_no):
     seam = meta.get("seam") if (img / "back.jpg").exists() and (img / "front.jpg").exists() else None
     single = next((n for n in ("world.jpg", "world.png") if (img / n).exists()), "world.jpg")
     ww, wh = (meta["w"], meta["h"]) if meta.get("w") else _size(img / single)
+    import anim_templates
+    CARD.update(anim_templates.LOOKS.get((spec.get("world") or {}).get("look", "flat"), anim_templates.LOOKS["flat"])["card"])
     bot = spec.get("mascot", BRAND.get("mascot", True)) is not False
     FX = mascot.FOCUS_X if bot else W / 2
     sfx, acts, gest = [], [], []  # sound events, action times, mascot reactions
@@ -254,14 +256,19 @@ def frame(spec, f, dur, words, proj_dir, prev_cam, step_no):
                           f'{{ y: {380 + 120 * next(rnd):.0f}, x: {-40 + 80 * next(rnd):.0f}, duration: 1.6, ease: "none" }}, {{ opacity: 0, duration: 0.2 }}] }}, '
                           f'{t + 0.08 * j:.2f});')
         elif fx == "bubble":
-            ax, ay = b["at"]
+            on_bot = b.get("at") == "bot"
+            ax, ay = (170, 645) if on_bot else b["at"]  # on_bot: screen px, centre of anim_check.BOT_BUBBLE
             dots = "".join(f'<i id="{P}-b{k}-{j}" style="display:inline-block;width:30px;height:30px;border-radius:50%;background:#9A8F86;margin:0 9px"></i>'
                            for j in range(3))
-            world.append(f'<div id="{P}-b{k}" class="{P}-fx" style="left:{ax - 150}px;top:{ay - 80}px;width:300px;height:150px;opacity:0;'
-                         f'transform-origin:20% 100%"><div style="position:absolute;inset:0;border-radius:75px;background:#fff;'
-                         f'box-shadow:0 14px 30px rgba(0,0,0,.25);display:flex;align-items:center;justify-content:center">{dots}</div>'
-                         f'<div style="position:absolute;left:40px;bottom:-30px;width:0;height:0;border-left:22px solid transparent;'
-                         f'border-right:22px solid transparent;border-top:44px solid #fff;transform:rotate(18deg)"></div></div>')
+            tail = ('<i style="position:absolute;left:122px;bottom:-34px;width:30px;height:30px;border-radius:50%;background:#fff;box-shadow:0 6px 14px rgba(0,0,0,.2)"></i>'
+                    '<i style="position:absolute;left:112px;bottom:-62px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 6px 14px rgba(0,0,0,.2)"></i>'
+                    if on_bot else
+                    f'<div style="position:absolute;left:40px;bottom:-30px;width:0;height:0;border-left:22px solid transparent;'
+                    f'border-right:22px solid transparent;border-top:44px solid #fff;transform:rotate(18deg)"></div>')
+            (body if on_bot else world).append(
+                f'<div id="{P}-b{k}" class="{P}-fx" style="left:{ax - 150}px;top:{ay - 80}px;width:300px;height:150px;opacity:0;'
+                f'transform-origin:{"45% 130%" if on_bot else "20% 100%"}">{tail}<div style="position:absolute;inset:0;border-radius:75px;background:#fff;'
+                f'box-shadow:0 14px 30px rgba(0,0,0,.25);display:flex;align-items:center;justify-content:center">{dots}</div></div>')
             js.append(f'tl.fromTo("#{P}-b{k}", {{ scale: 0.2, opacity: 0 }}, {{ scale: 1, opacity: 1, duration: 0.45, ease: "back.out(2.4)" }}, {t});')
             for j in range(3):
                 js.append(f'tl.fromTo("#{P}-b{k}-{j}", {{ y: 0 }}, {{ keyframes: [{{ y: -16, duration: 0.18 }}, {{ y: 0, duration: 0.22 }}], '
@@ -344,7 +351,8 @@ def frame(spec, f, dur, words, proj_dir, prev_cam, step_no):
         js.append(f'tl.fromTo("#{P}-headcard .{P}-w", {{ opacity: 0, scale: 0.82 }}, {{ opacity: 1, scale: 1, duration: 0.32, ease: "back.out(1.2)", stagger: 0.06 }}, 0);')
     elif L == "cta":
         body.append(f'<div id="{P}-headcard" class="{P}-title" style="top:{SAFE_TOP + 40}px;font-size:{title_size(f["text"], True)}px">{head}</div>')
-        body.append(f'<div id="{P}-follow" style="position:absolute;left:{SAFE_LEFT}px;top:{SAFE_TOP + 420}px">'
+        side = "right:110px" if bot else f"left:{SAFE_LEFT}px"  # the robot's thought bubble owns the left
+        body.append(f'<div id="{P}-follow" style="position:absolute;{side};top:{SAFE_TOP + 420}px">'
                     f'<span class="{P}-chip" style="font-size:38px;padding:16px 28px">FOLLOW FOR MORE</span></div>')
         js.append(f'tl.fromTo("#{P}-headcard .{P}-w", {{ opacity: 0, scale: 0.85 }}, {{ opacity: 1, scale: 1, duration: 0.3, ease: "power3.out", stagger: 0.07 }}, 0.05);')
         js.append(f'tl.fromTo("#{P}-follow", {{ scale: 0.6, opacity: 0 }}, {{ scale: 1, opacity: 1, duration: 0.35, ease: "back.out(2.2)" }}, {max(0.6, dur - 1.6):.2f});')
@@ -382,12 +390,12 @@ def _compare(P, b, t, acc, js):
     rows = [[r[0].upper(), max(0.04, min(1.0, float(r[1]))), r[2] if len(r) > 2 else pal[j % 4]] for j, r in enumerate(rows[:4])]
     stamp = b.get("stamp") or {"half": "½ THE TIME", "third": "⅓ THE TIME"}.get(b.get("fill"), "")
     out = [f'<div id="{P}-dim" style="position:absolute;inset:0;background:rgba(12,10,8,.5);opacity:0"></div>',
-           f'<div id="{P}-card" style="position:absolute;left:72px;width:858px;top:290px;padding:44px 46px 52px;border-radius:36px;'
-           f'background:#FFF8EC;color:#2B211A;box-shadow:0 30px 70px rgba(0,0,0,.45);opacity:0">'
-           f'<div style="font-weight:900;font-size:40px;letter-spacing:.06em;color:#8A7766">{E(b.get("title", "TIME UNTIL BREAD GOES STALE").upper())}</div>']
+           f'<div id="{P}-card" style="position:absolute;left:72px;width:858px;top:290px;padding:44px 46px 52px;border-radius:{CARD["radius"]}px;'
+           f'background:{CARD["bg"]};color:{CARD["ink"]};border:{CARD["border"]};box-shadow:0 30px 70px rgba(0,0,0,.45);opacity:0">'
+           f'<div style="font-weight:900;font-size:40px;letter-spacing:.06em;color:{CARD["sub"]}">{E(b.get("title", "TIME UNTIL BREAD GOES STALE").upper())}</div>']
     for j, (label, v, col) in enumerate(rows):
         out.append(f'<div style="margin-top:38px;font-weight:900;font-size:44px">{E(label)}</div>'
-                   f'<div style="margin-top:14px;height:74px;border-radius:37px;background:#EADFCF;overflow:hidden">'
+                   f'<div style="margin-top:14px;height:74px;border-radius:37px;background:{CARD["track"]};overflow:hidden">'
                    f'<div id="{P}-bar{j}" style="height:100%;width:{v * 100:.0f}%;border-radius:37px;background:{col};transform-origin:0 50%;transform:scaleX(0)"></div></div>')
         js.append(f'tl.fromTo("#{P}-bar{j}", {{ scaleX: 0 }}, {{ scaleX: 1, duration: {0.5 + 0.5 * v:.2f}, ease: "power2.out" }}, {t + 0.45 + 0.35 * j:.2f});')
     if stamp:
@@ -421,8 +429,8 @@ def _stat(P, b, t, acc, js):
     js.append(f'tl.fromTo("#{P}-snum", {{ scale: 1 }}, {{ keyframes: [{{ scale: 1.12, duration: 0.12 }}, {{ scale: 1, duration: 0.25, ease: "back.out(3)" }}] }}, {t + 0.35 + 0.06 * steps:.2f});')
     size = 190 if len(v) <= 5 else 150 if len(v) <= 8 else 110
     return (f'<div id="{P}-sdim" style="position:absolute;inset:0;background:rgba(12,10,8,.5);opacity:0"></div>'
-            f'<div id="{P}-scard" style="position:absolute;left:72px;width:858px;top:290px;padding:40px 46px 50px;border-radius:36px;'
-            f'background:#FFF8EC;color:#2B211A;box-shadow:0 30px 70px rgba(0,0,0,.45);text-align:center;opacity:0">'
+            f'<div id="{P}-scard" style="position:absolute;left:72px;width:858px;top:290px;padding:40px 46px 50px;border-radius:{CARD["radius"]}px;'
+            f'background:{CARD["bg"]};color:{CARD["ink"]};border:{CARD["border"]};box-shadow:0 30px 70px rgba(0,0,0,.45);text-align:center;opacity:0">'
             f'<div id="{P}-snum" style="position:relative;height:{size * 1.1:.0f}px;font-weight:900;font-size:{size}px;line-height:1.1;color:{acc};'
             f'text-shadow:0 4px 0 rgba(0,0,0,.12)">{spans}</div>'
             f'<div style="margin-top:14px;font-weight:900;font-size:44px;line-height:1.15">{E(b.get("label", "").upper())}</div></div>')
@@ -433,8 +441,8 @@ def _steps(P, b, t, words, dur, acc, js, sfx):
     items = b["items"][:4]
     cues = b.get("cues") or []
     out = [f'<div id="{P}-ldim" style="position:absolute;inset:0;background:rgba(12,10,8,.5);opacity:0"></div>',
-           f'<div id="{P}-lcard" style="position:absolute;left:72px;width:858px;top:290px;padding:30px 40px 40px;border-radius:36px;'
-           f'background:#FFF8EC;color:#2B211A;box-shadow:0 30px 70px rgba(0,0,0,.45);opacity:0">']
+           f'<div id="{P}-lcard" style="position:absolute;left:72px;width:858px;top:290px;padding:30px 40px 40px;border-radius:{CARD["radius"]}px;'
+           f'background:{CARD["bg"]};color:{CARD["ink"]};border:{CARD["border"]};box-shadow:0 30px 70px rgba(0,0,0,.45);opacity:0">']
     js.append(f'tl.fromTo("#{P}-ldim", {{ opacity: 0 }}, {{ opacity: 1, duration: 0.3 }}, {t});')
     js.append(f'tl.fromTo("#{P}-lcard", {{ y: 60, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.4, ease: "back.out(1.6)" }}, {t:.2f});')
     span = max(0.6, dur - t - 0.8)
@@ -451,6 +459,7 @@ def _steps(P, b, t, words, dur, acc, js, sfx):
     return "".join(out)
 
 
+CARD = {}  # the current reel's card palette (anim_templates.LOOKS[world.look]["card"]), set by frame()
 LENS_COL = {"crystallize": ("#E8A33D", "#FFF3D6"), "multiply": ("#7BC67B", "#7BC67B"), "scatter": ("#FFF3D6", "#E8A33D")}
 
 
