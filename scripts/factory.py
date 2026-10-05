@@ -844,15 +844,19 @@ def _score_new(spec, i):
     import agents
     lst = cands(spec["slug"], i)
     changed = False
-    if any((c.get("score") or 0) >= 8.5 for c in lst if c["kind"] in ("ai", "stock")) and not any(
-            c["kind"] == "video" and c.get("score") is None for c in lst):
+    taken = _taken(spec["slug"], i)  # pictures another scene already uses don't count and aren't worth judging
+    usable = [c for c in lst if not (_ident(spec["slug"], c) & taken)]
+
+    def excellent():
+        return any((c.get("score") or 0) >= 8.5 for c in usable if c["kind"] in ("ai", "stock"))
+    if excellent() and not any(c["kind"] == "video" and c.get("score") is None for c in usable):
         return lst  # already have an excellent picture — don't spend time judging the rest
     judged = 0
-    order = sorted(lst, key=lambda c: (c["kind"] != "video", c["kind"] != "stock", -(c.get("score") or 0)))
+    order = sorted(usable, key=lambda c: (c["kind"] != "video", c["kind"] != "stock", -(c.get("score") or 0)))
     for c in order:
         if c.get("score") is not None or c.get("judge_errors", 0) >= 2:
             continue
-        if judged >= 4 or (c["kind"] != "video" and any((x.get("score") or 0) >= 8.5 for x in lst if x["kind"] in ("ai", "stock"))):
+        if judged >= 4 or (c["kind"] != "video" and excellent()):
             continue
         if PAUSED.exists():
             raise InterruptedError
