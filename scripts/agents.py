@@ -50,9 +50,16 @@ def unload():
 THUMB = 384  # px the judge sees (long side for stills, height for video strips)
 
 
-def _thumb_b64(path, strip=False):
+# reels show every picture/clip full-screen with a centre crop (object-fit: cover / ffmpeg crop=1080:1920), so the judge
+# must see that same crop — a wide clip whose subject sits at the edge looked fine uncropped and lost it in the reel
+VCROP = "crop='min(iw,ih*9/16)':'min(ih,iw*16/9)'"
+
+
+def _thumb_b64(path, strip=False, vertical=True):
     """Downscale to a THUMB-px JPEG for a fast, cheap look. Videos: the frame at 1.5 s, or with strip=True three frames
-    (start, middle, end) side by side so the judge also sees clips that melt or fall apart later on."""
+    (start, middle, end) side by side so the judge also sees clips that melt or fall apart later on.
+    vertical=True shows the 9:16 centre crop the reel will actually use."""
+    crop = VCROP + "," if vertical else ""
     with tempfile.TemporaryDirectory() as td:
         out = pathlib.Path(td) / "t.jpg"
         src = str(path)
@@ -67,7 +74,7 @@ def _thumb_b64(path, strip=False):
             for k, t in enumerate((0.1, 0.5, 0.92)):
                 f = pathlib.Path(td) / f"f{k}.png"
                 subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", f"{d * t:.2f}", "-i", src, "-frames:v", "1",
-                                "-vf", f"scale=-2:{THUMB}", str(f)], capture_output=True)
+                                "-vf", f"{crop}scale=-2:{THUMB}", str(f)], capture_output=True)
                 if f.exists():
                     frames.append(Image.open(f).convert("RGB"))
             if frames:
@@ -81,9 +88,41 @@ def _thumb_b64(path, strip=False):
             args = ["ffmpeg", "-nostdin", "-v", "error", "-y"]
             if src.endswith(".mp4"):
                 args += ["-ss", "1.5"]
-            args += ["-i", src, "-frames:v", "1", "-vf", f"scale={THUMB}:-2", "-q:v", "4", str(out)]
+            args += ["-i", src, "-frames:v", "1", "-vf", f"{crop}scale=-2:{THUMB}" if vertical else f"scale={THUMB}:-2",
+                     "-q:v", "4", str(out)]
             subprocess.run(args, capture_output=True)
         return base64.b64encode(out.read_bytes()).decode() if out.exists() else None
+
+
+LOCATE_SCHEMA = {"type": "object", "properties": {
+    "found": {"type": "boolean"},
+    "subject_bbox": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 1000}, "minItems": 4, "maxItems": 4},
+    "focus_point": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 1000}, "minItems": 2, "maxItems": 2}},
+    "required": ["found", "subject_bbox", "focus_point"]}
+
+
+def locate(path, line):
+    """Where in a picture is the thing the narration is about? → {"bbox": (x1, y1, x2, y2), "focus": (x, y)} as 0..1
+    fractions, or None. focus = the exact detail the line talks about (the eyes, the claw…), which the 9:16 crop must keep.
+    Used to crop wide photos around the subject instead of blindly through the middle (the mudskipper's eye was cut in
+    half by a centre crop). Qwen-VL grounding coordinates are 0..1000 relative."""
+    img = _thumb_b64(path, vertical=False)
+    if not img:
+        return None
+    prompt = (f'This picture is used for a short-video scene whose narration is: "{line}".\n'
+              "1) subject_bbox: bounding box [x1, y1, x2, y2] of the main subject of that line (the whole animal/person/"
+              "object).\n2) focus_point: [x, y] of the exact detail the line talks about — e.g. the eyes if it is about "
+              "eyes, the fins if about fins, the face for a person; if it is about the whole subject, its most "
+              "recognisable part (the head/face).\nCoordinates are 0-1000 relative to the picture. found=false if the "
+              "subject is not in the picture.")
+    try:
+        r = json.loads(_chat(prompt, img, LOCATE_SCHEMA, timeout=180))
+    except Exception:
+        return None
+    b, p = r.get("subject_bbox") or [], r.get("focus_point") or []
+    if not r.get("found") or len(b) != 4 or len(p) != 2 or b[2] <= b[0] or b[3] <= b[1]:
+        return None
+    return {"bbox": tuple(v / 1000 for v in b), "focus": (p[0] / 1000, p[1] / 1000)}
 
 
 JUDGE_SCHEMA = {"type": "object", "properties": {
@@ -108,6 +147,8 @@ def judge(path, scene, title, kind="image", rules=None, check=None):
     intent = scene.get("stock") or scene.get("broll") or ""
     prompt = f"""You are the art director of a short educational video called "{title}".
 For ONE scene we need a {"video clip (you see 3 frames of it side by side: start, middle, end)" if kind == "video" else "picture"} that a viewer instantly connects to the narration.
+You see it EXACTLY as it will appear full-screen in the vertical reel (already cropped). Judge only what is visible:
+if the subject is cut off or pushed out of frame, it does not count as shown.
 
 On-screen headline: "{scene.get('text', '')}"
 Narration for this scene: "{scene.get('vo', '')}"
@@ -121,7 +162,9 @@ Look at the image carefully. First say in a few words what it actually shows (su
   (any street, any bird, any old building) scores at most 5 when the video is about a specific named thing.
 - visual_quality (0-10): sharp, well composed, attractive for social media.
 - has_overlay_text_or_watermark: true ONLY for text ADDED ON TOP of the picture: captions, meme text, watermarks,
-  stock-site or TV logos, collage labels. Text that is physically part of the scene (street signs, painted markings,
+  stock-site or TV logos, collage labels, and anything that is not a clean camera image: screen recordings, software
+  or app interfaces, scientific plots / spectrograms / graphs, split screens, picture-in-picture, black side panels.
+  Text that is physically part of the scene (street signs, painted markings,
   labels on real objects, museum plaques) is NOT overlay text → false.
 - distorted_or_wrong_anatomy: true for AI glitches (melted faces, extra limbs, warped objects) or nonsense objects{VIDEO_GLITCH if kind == "video" else ""}.
 Give a short reason (max 15 words). Reply as JSON."""
@@ -268,7 +311,9 @@ The image shows 9 frames of the finished video in order (left→right, top→bot
 Judge it like a picky Instagram editor: would it stop a scroll and look professional?
 List concrete problems only if you actually see them: unreadable or overlapping text, text cut off at the edges,
 visuals that don't match the topic, AI glitches (warped faces/hands/objects), ugly/blurry/low-res frames, black or
-empty frames, the same picture repeated too often, inconsistent style. Score 0-10 (8+ = ready to post). Reply as JSON."""
+empty frames, the same picture repeated too often, inconsistent style, frames where the headline's subject is missing
+(e.g. "its eyes" over plain water), screen recordings / software panels / graphs / split screens instead of a clean
+camera image. Any one such frame caps the score at 6. Score 0-10 (8+ = ready to post). Reply as JSON."""
     try:
         r = json.loads(_chat(prompt, img, REEL_SCHEMA, timeout=420))
         return {"score": r["score"], "problems": [p[:140] for p in r["problems"]][:6], "best_part": r["best_part"][:140]}

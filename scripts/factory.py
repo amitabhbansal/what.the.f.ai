@@ -26,7 +26,7 @@ State (factory/state/): PAUSED, worker.pid, dashboard.pid, history.jsonl, feedba
 Heavy work runs strictly one-at-a-time (FLUX, LTX, render) so a 16 GB Mac stays alive; light work
 (voiceover for the next video) runs alongside it.
 """
-import io, json, os, re, signal, shutil, subprocess, sys, time, datetime, pathlib, threading, urllib.parse
+import hashlib, io, json, os, re, signal, shutil, subprocess, sys, time, datetime, pathlib, threading, urllib.parse
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -649,13 +649,63 @@ def choices(slug):
     return json.loads(f.read_text()) if f.exists() else {}
 
 
+def _spec_of(slug):
+    for f in sorted(Q.glob(f"*/{slug}.json")):
+        try:
+            return json.loads(f.read_text())
+        except (OSError, ValueError):
+            pass
+    return None
+
+
+def subject_crop(slug, i, path):
+    """Pre-crop a still that is much wider/taller than the 9:16 frame to 9:16 around the narrated subject (located by
+    the vision model). Every later step — parallax, LTX, layout's object-fit: cover — would otherwise centre-crop it and
+    can slice the subject off (the mudskipper's eye). No-op if the picture is ~9:16 already or the subject isn't found."""
+    from PIL import Image
+    im = Image.open(path)
+    w, h = im.size
+    tw, th = (round(h * 9 / 16), h) if w / h > 9 / 16 else (w, round(w * 16 / 9))
+    if abs(tw - w) < 0.06 * w and abs(th - h) < 0.06 * h:
+        return False
+    spec = _spec_of(slug)
+    sc = (spec or {}).get("scenes", [])[i] if spec and i < len(spec.get("scenes", [])) else {}
+    line = " — ".join(x for x in (sc.get("text"), sc.get("vo")) if x)
+    try:
+        import agents
+        pos = agents.locate(path, line) if line and agents.available() else None
+    except Exception:
+        pos = None
+    if not pos:
+        return False
+
+    def place(lo, hi, f, size, full):
+        """Crop start on one axis: centre the subject box, but keep the focus point in the middle 30% of the crop."""
+        start = (lo + hi) / 2 * full - size / 2
+        start = min(max(start, f * full - 0.65 * size), f * full - 0.35 * size)
+        return round(min(max(start, 0), full - size))
+    (bx1, by1, bx2, by2), (fx, fy) = pos["bbox"], pos["focus"]
+    x0, y0 = place(bx1, bx2, fx, tw, w), place(by1, by2, fy, th, h)
+    if abs(x0 - (w - tw) / 2) < 0.03 * w and abs(y0 - (h - th) / 2) < 0.03 * h:
+        return False  # the centre crop is already right
+    im.convert("RGB").crop((x0, y0, x0 + tw, y0 + th)).save(path)
+    note(slug, f"scene {i + 1}: cropped to 9:16 around the subject")
+    return True
+
+
 def use_still(slug, i, c):
-    """Make candidate c the scene's still (NN.png). Photo candidates are stored as JPEG to save disk → convert."""
+    """Make candidate c the scene's still (NN.png). Photo candidates are stored as JPEG to save disk → convert.
+    Wide/tall photos are then cropped to 9:16 around the narrated subject (subject_crop)."""
     src, out = gen_dir(slug) / "cand" / c["file"], gen_dir(slug) / ("%02d.png" % i)
     if src.suffix == ".png":
         shutil.copy(src, out)
     else:
         subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(src), "-frames:v", "1", str(out)], check=True)
+    if c.get("kind") != "ai":
+        try:
+            subject_crop(slug, i, out)
+        except Exception as e:
+            log(f"subject crop failed ({slug} scene {i + 1}): {e}")
 
 
 def ensure_chosen(slug, i):
@@ -834,6 +884,36 @@ def _best(lst, kinds=("ai", "stock")):
     return max(pool, key=lambda c: c["score"]) if pool else None
 
 
+def _ident(slug, c):
+    """What makes two candidates 'the same picture/clip': source page/url and exact file content."""
+    keys = {k for k in (c.get("page"), c.get("url")) if k and c.get("kind") != "ai"}
+    f = gen_dir(slug) / "cand" / c.get("file", "")
+    if c.get("file") and f.is_file():
+        st = f.stat()
+        ck = (str(f), st.st_mtime, st.st_size)
+        if ck not in _MD5:
+            _MD5[ck] = hashlib.md5(f.read_bytes()).hexdigest()
+        keys.add(_MD5[ck])
+    return keys
+
+
+_MD5 = {}
+
+
+def _taken(slug, i):
+    """Identities of the stills/clips already picked for the reel's OTHER scenes — one picture per scene (the
+    mudskipper reel showed the same Pixabay photo on two slides in a row)."""
+    out = set()
+    for key, ch in choices(slug).items():
+        if key == "%02d" % i or not key.isdigit():
+            continue
+        by_id = {c["id"]: c for c in cands(slug, int(key))}
+        for cid in (ch.get("chosen"), ch.get("video")):
+            if cid in by_id:
+                out |= _ident(slug, by_id[cid])
+    return out
+
+
 def scene_visual(sc):
     """'real' = an actual thing that exists (species, place, person, object, event) → real photos/footage first,
     AI only as the last resort. 'concept' = abstract/hypothetical/stylised → AI image first."""
@@ -846,9 +926,13 @@ def direct_scene(spec, i):
     slug, sc = spec["slug"], spec["scenes"][i]
     agent = agents.available()
     real = scene_visual(sc) == "real"
+    taken = _taken(slug, i)
+
+    def pool():
+        return [c for c in cands(slug, i) if not (_ident(slug, c) & taken)]
 
     def best():
-        b = _best(cands(slug, i))
+        b = _best(pool())
         return b, (b["score"] if b else -1)
 
     def judge():
@@ -909,13 +993,13 @@ def direct_scene(spec, i):
             log(f"  🎞 b-roll {slug}/{'%02d' % i} “{vq}”: {len(found)} clip(s)")
         if agent:
             judge()
-            bv = _best(cands(slug, i), ("video",))
-            bp = _best(cands(slug, i))
+            bv = _best(pool(), ("video",))
+            bp = _best(pool())
             # real motion is worth ~2 points over a still: any clip the Art Director accepts (≥7) wins unless a
             # still is clearly better (forced video scenes take any accepted clip)
             need = agents.ACCEPT if is_video_scene(sc) else max(agents.ACCEPT, (bp["score"] if bp else 0) - 2.0)
             video_id = bv["id"] if bv and bv["score"] >= need else None
-    lst = cands(slug, i)
+    lst = pool()
     b = _best(lst) if agent else None
     if b and real:  # real topics: an authentic photo beats a slightly higher-scored AI look-alike
         floor = max(b["score"] - 1.5, agents.ACCEPT - 1)
@@ -1186,7 +1270,8 @@ def gen_motion(spec):
         vid = ch.get("%02d" % i, {}).get("video")
         vids = [c for c in cands(slug, i) if c.get("kind") == "video"]
         c = next((c for c in vids if c["id"] == vid), None) if vid else None
-        if c and c.get("url") in used_urls:  # same clip already used by an earlier scene → next-best unused one
+        refinish = c and out.exists() and not (gen / "cand" / c["file"]).exists()  # spares trimmed: out = last time's pick
+        if c and c.get("url") in used_urls and not refinish:  # same clip already used by an earlier scene → next-best unused one
             alt = sorted((v for v in vids if v.get("url") not in used_urls and (v.get("score") or 0) >= agents.GOOD_ENOUGH
                           and (gen / "cand" / v["file"]).exists()), key=lambda v: -(v.get("score") or 0))
             log(f"  ♻ {slug}/{'%02d' % i}: footage {vid} already used in another scene — "

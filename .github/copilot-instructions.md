@@ -59,8 +59,11 @@ Z-Image (`scripts/anim_assets.py`, cut-outs self-checked and redrawn), then goes
 ## Agents, video scenes, analytics, cleanup
 
 - Image review is done by a local Art Director agent (`scripts/agents.py`, Ollama qwen3-vl) — it scores every
-  candidate image / stock photo / stock video (any watermark/overlay text = hard reject), a Fixer retries weak scenes, and only uncertain scenes reach the
-  user. Toggle with the dashboard header button or `.venv/bin/python scripts/factory.py set image_review auto|manual`.
+  candidate image / stock photo / stock video (any watermark/overlay text, screen recording, app UI, graph or
+  split-screen = hard reject), a Fixer retries weak scenes, and only uncertain scenes reach the
+  user. The judge sees the exact 9:16 crop the reel uses; wide/tall stock photos are pre-cropped to 9:16 around the
+  narrated subject's focus point (`factory.subject_crop` + `agents.locate`), and no photo/clip is reused across scenes
+  of one reel (`factory._taken`). Toggle with the dashboard header button or `.venv/bin/python scripts/factory.py set image_review auto|manual`.
 - Motion: ~half of every reel's scenes move — Pixabay stock footage first (any real scene, when the Art Director
   rates it as relevant as the photo), then up to 3 LTX AI clips (hook first; motion prompts written by the vision
   model; distorted clips are rejected; up to 4 HQ 640×1088 AI clips, ~7.5 min each; every accepted clip is then
