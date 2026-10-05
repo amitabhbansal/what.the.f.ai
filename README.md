@@ -146,7 +146,7 @@ Copilot Brain (hourly)  ──►  ideas  ──►  YOU approve  ──►  que
   AI images (Z-Image Turbo + FLUX.2 Klein, one take each): only when no real photo fits
   Motion: ~half the scenes move — stock footage first, then LTX AI clips (smoothed with RIFE + sharpened with Real-ESRGAN)
   Quality gate: if visuals stay weak after every fallback, the reel is DROPPED (the Brain learns why)
-  Signature voice (one cloned narrator, Kokoro fallback) · original AI score (ACE-Step, stock fallback)
+  One narrator (Kokoro am_michael) · original AI score (ACE-Step, stock fallback)
   captions · brand · sound design · Instagram-ready render + clean cover + carousel twin
              ▼
   output/factory/<date>/<reel>.mp4 + .cover.jpg + .txt (caption, share line, hashtags, pinned comment, sources)

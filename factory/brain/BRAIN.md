@@ -108,7 +108,7 @@ Write `factory/queue/inbox/<slug>.json` (UTF-8 JSON, no comments) using this sch
   "pitch": "1–2 sentences for the user: the hook, why people will watch/share it, who it's for (10–70 words)",
   "theme": "pastel | editorial | warm | dark",
   "accent": "#FE90E8",
-  "voice": "af_heart | af_nova | af_sky | am_adam | am_michael | bf_emma | bf_isabella | bm_george",
+  "voice": "am_michael",
   "speed": 0.95,
   "kicker": "NATURE FACTS",
   "music": "music prompt for the AI composer: genre, instruments, mood, tempo",
@@ -214,8 +214,7 @@ Writing rules (the validator enforces most of them):
 - `cta`: a question that invites comments, ≤6 words on screen; `img` = index of a scene whose image to reuse.
   Use `"cta": null` if the last scene already ends the video.
 - `theme` should match the genre's default in genres.json unless the topic clearly wants another; pick an
-  `accent` that fits the topic. Vary `voice` across videos (match tone: playful → af_heart/af_sky, calm
-  science → am_michael, mysterious → bm_george, warm/cute → bf_emma).
+  `accent` that fits the topic. Always use `voice` "am_michael": it is the page's one narrator (the pipeline enforces it anyway).
 - `music` is fed to the AI composer (ACE-Step), so write it like a music prompt matched to the story's arc, e.g.
   "cold slow ambient drone, deep strings, sparse piano, tense, 70 bpm". Still pick a `music_file` whose name matches
   the mood — it is the fallback bed.

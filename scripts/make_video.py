@@ -53,7 +53,10 @@ def frames_of(spec):
 TRANSITION = {"pastel": "push-slide LEFT", "editorial": "blur-crossfade", "warm": "push-slide UP", "dark": "push-slide LEFT"}
 
 
-# ───────────────────────────── signature voice ─────────────────────────────
+# The page's one narrator (user's pick, 2026-10-05 voice test): every reel uses it, whatever the spec says.
+PAGE_VOICE = "am_michael"
+
+# ───────────── signature voice (opt-in per reel: spec "voice_engine": "signature") ─────────────
 SIGNATURE = ROOT / "assets" / "voice" / "signature.wav"
 MLX_PY = pathlib.Path.home() / ".venvs" / "mlx-audio" / "bin" / "python"
 
@@ -78,7 +81,7 @@ def _transcribe(wav, proj):
 def signature_voice(spec, proj, fr, meta):
     """Re-voice every line with the page's one signature voice (cloned from assets/voice/signature.wav).
     All-or-nothing: if any line can't be cloned cleanly (Whisper must hear the script), the Kokoro take stays."""
-    if spec.get("voice_engine", "signature") != "signature" or not (SIGNATURE.exists() and MLX_PY.exists()):
+    if spec.get("voice_engine", "kokoro") != "signature" or not (SIGNATURE.exists() and MLX_PY.exists()):
         return False
     import difflib
     tmp = proj / ".sig"
@@ -137,6 +140,8 @@ def signature_voice(spec, proj, fr, meta):
 
 # ───────────────────────────── prep ─────────────────────────────
 def prep(spec, proj):
+    if PAGE_VOICE and spec.get("voice_engine", "kokoro") == "kokoro":
+        spec["voice"] = PAGE_VOICE
     if not (proj / "hyperframes.json").exists():
         run(["npx", "hyperframes", "init", str(proj), "--non-interactive", "--example=blank",
              "--resolution", "portrait", "--skill=faceless-explainer"], ROOT)
@@ -705,7 +710,7 @@ def master(proj, src, dst, sfx=True):
     scene, a ping on the CTA card) + high-bitrate H.264 / 48 kHz AAC."""
     inputs, filt, labels = ["-i", str(src)], [], ["[0:a]"]
     if sfx and SFX.exists():
-        cues = [("riser.wav", 0.0, 0.32)]
+        cues = [("riser.wav", 0.0, 0.22)]
         # (file, seconds from file start to its peak) so each whoosh crests on the cut
         whooshes = [("whoosh1.wav", 0.12), ("whoosh2.wav", 0.12), ("whoosh3.wav", 0.12),
                     ("whoosh4.wav", 0.12), ("whoosh5.wav", 0.8)]
@@ -714,12 +719,12 @@ def master(proj, src, dst, sfx=True):
         first = sum(map(ord, proj.name)) % len(whooshes)
         for k, t in enumerate(cuts):
             name, lead = whooshes[(first + k) % len(whooshes)]
-            cues.append((name, max(0.0, t - lead), 0.42))
+            cues.append((name, max(0.0, t - lead), 0.29))
         # last cut is the CTA card; the one before it is the story's payoff line
         if len(cuts) >= 3 and (SFX / "impact1.wav").exists():
-            cues.append(("impact1.wav", cuts[-2], 0.38))
+            cues.append(("impact1.wav", cuts[-2], 0.27))
         if cuts and (SFX / "ping.wav").exists():
-            cues.append(("ping.wav", cuts[-1] + 0.25, 0.22))
+            cues.append(("ping.wav", cuts[-1] + 0.25, 0.15))
         for n, (name, t, vol) in enumerate(cues, 1):
             inputs += ["-i", str(SFX / name)]
             filt.append(f"[{n}:a]volume={vol},adelay={int(t * 1000)}|{int(t * 1000)}[s{n}]")
