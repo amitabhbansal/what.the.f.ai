@@ -39,23 +39,21 @@ FX_OUT = {"x": "stamp-x", "check": "check", "crumbs": "crumbs", "snow": "snow", 
 # Art directions for animated reels: what Z-Image draws (style) + the matching card palette. world.look picks one;
 # consecutive animated reels must use different looks and settings, so the page never feels like one template.
 _NO = ", no text, no letters, no watermark"
+# "paper" (cut-out collage) was tried and dropped: Z-Image renders whole rooms photo-real in it
 LOOKS = {
-    "flat": {"style": "flat vector illustration, modern 2D motion-graphics explainer style, clean geometric shapes, subtle soft "
+    "flat": {"lead": "A flat vector illustration of", "style": "flat vector illustration, modern 2D motion-graphics explainer style, clean geometric shapes, subtle soft "
                       "gradients and soft shadows, muted harmonious palette, crisp edges, no outlines" + _NO,
              "card": {"bg": "#FFF8EC", "ink": "#2B211A", "sub": "#8A7766", "track": "#EADFCF", "radius": 36, "border": "none"}},
-    "paper": {"style": "layered paper cut-out craft illustration, handmade paper collage with visible paper texture and fibres, "
-                       "soft drop shadows between the paper layers, warm natural colours" + _NO,
-              "card": {"bg": "#F3E6CF", "ink": "#3B2A1A", "sub": "#8C6E4E", "track": "#E2CFAE", "radius": 8, "border": "3px solid #3B2A1A"}},
-    "clay": {"style": "soft 3D claymation style, cute plasticine clay models, rounded chunky shapes, subtle fingerprint texture, "
+    "clay": {"lead": "A claymation plasticine diorama of", "style": "soft 3D claymation style, cute plasticine clay models, rounded chunky shapes, subtle fingerprint texture, "
                       "soft studio lighting, pastel colours" + _NO,
              "card": {"bg": "#FFFFFF", "ink": "#2D2A4A", "sub": "#8B86B5", "track": "#ECEAF7", "radius": 48, "border": "none"}},
-    "storybook": {"style": "children's storybook illustration, soft watercolour washes with gentle ink linework, visible paper grain, "
+    "storybook": {"lead": "A watercolour children's storybook illustration of", "style": "children's storybook illustration, soft watercolour washes with gentle ink linework, visible paper grain, "
                            "warm cosy palette" + _NO,
                   "card": {"bg": "#FBF5E8", "ink": "#33302B", "sub": "#7A8C6E", "track": "#E9E0CC", "radius": 24, "border": "2px solid #33302B"}},
-    "retro": {"style": "1960s mid-century modern illustration, retro risograph print look, grainy texture, limited palette of burnt "
+    "retro": {"lead": "A 1960s retro risograph print illustration of", "style": "1960s mid-century modern illustration, retro risograph print look, grainy texture, limited palette of burnt "
                        "orange, teal and mustard yellow, flat bold shapes" + _NO,
               "card": {"bg": "#F6EAD3", "ink": "#2E2A24", "sub": "#C2562F", "track": "#E6D3AE", "radius": 20, "border": "none"}},
-    "comic": {"style": "bold comic book illustration, thick black ink outlines, halftone dot shading, vivid saturated primary colours, "
+    "comic": {"lead": "A bold comic book panel drawing of", "style": "bold comic book illustration, thick black ink outlines, halftone dot shading, vivid saturated primary colours, "
                        "dynamic pop-art look" + _NO,
               "card": {"bg": "#FFFFFF", "ink": "#111111", "sub": "#E5322D", "track": "#E8E8E8", "radius": 6, "border": "5px solid #111111"}},
 }

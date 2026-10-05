@@ -238,7 +238,7 @@ saves) then tells us whether to hunt for more of them.
 
 **Never look like a template.** The validator compares an animated spec with the last few animated reels (made or
 queued) and rejects:
-- the same `world.look` as either of the last 2 — rotate through `flat`, `paper`, `clay`, `storybook`, `retro`,
+- the same `world.look` as either of the last 2 — rotate through `flat`, `clay`, `storybook`, `retro`,
   `comic` (each also restyles the cards);
 - the same kind of place as the last 3 (kitchen again, desk again) or a near-identical set description;
 - the same scene structure (template sequence ≥60% alike) as the last 3, or the same opening template as the last.
@@ -266,7 +266,7 @@ this nonsense?"):
 **How to write one**: same schema as section 3 (title, genre, format, caption, keywords, sources, …) plus a
 `world`. Scenes use `do` templates **instead of** `img` / `stock` / `broll` / `motion` / `layout`, which are
 rejected for animated reels. Rules:
-- `world.look`: one of `flat | paper | clay | storybook | retro | comic` (different from the last 2 animated reels).
+- `world.look`: one of `flat | clay | storybook | retro | comic` (different from the last 2 animated reels).
 - `world.set`: ONE place, seen straight on, **a long empty surface across the bottom third** (counter, desk,
   shelf, ground, lab bench) and a plain wall/sky above it. Say "the surface is completely empty". No people, no text.
 - `world.props`: 2–6 props, `{"draw": "...", "size": "s|m|l"}`. A prop is ONE object, side or front view,

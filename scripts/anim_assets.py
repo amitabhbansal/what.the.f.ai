@@ -1,5 +1,5 @@
 """Assets for an animated reel (any spec with a "world"): one wide set + cut-out props in the reel's look
-(world.look → anim_templates.LOOKS: flat, paper, clay, storybook, retro, comic).
+(world.look → anim_templates.LOOKS: flat, clay, storybook, retro, comic).
 
   .venv/bin/python scripts/anim_assets.py specs/<slug>.json [--redo NAME ...]     (NAME = world | a prop name)
 
@@ -10,7 +10,7 @@ Writes to assets/gen/<slug>/:
                        surface can sit above the captions
   back.jpg / front.jpg parallax planes split at the surface's back edge (auto-detected) — the back moves slower
   world.json           {w, h, seam, surface, props: {name: {w, h, size}}} — what anim_templates places things with
-  prop-<name>.png      transparent, trimmed. Drawn on magenta and chroma-keyed (the generic background remover is
+  prop-<name>.png      transparent, trimmed. Drawn on magenta (green on retry) and chroma-keyed (the generic background remover is
                        tuned for people and shreds flat art); a cut that fails the checks is redrawn with a new seed.
 Raw renders are cached in src/ so keys can be redone without redrawing. Heavy jobs share the factory's lock.
 """
@@ -29,8 +29,18 @@ import anim_templates  # noqa: E402
 
 def style(W):
     """The art direction: world.style overrides; else the look's prompt (anim_templates.LOOKS, default flat)."""
-    return W.get("style") or anim_templates.LOOKS.get(W.get("look", "flat"), anim_templates.LOOKS["flat"])["style"]
-KEY_BG = "isolated on a plain flat solid magenta (#FF00FF) background, nothing else in frame"
+    return W.get("style") or _look(W)["style"]
+
+
+def _look(W):
+    return anim_templates.LOOKS.get(W.get("look", "flat"), anim_templates.LOOKS["flat"])
+
+
+def lead(W):
+    """Opens the prompt with the medium, so a detailed set/prop description can't drag the image back to photo-real."""
+    return "" if W.get("style") else _look(W)["lead"] + " "
+KEY_BG = "isolated on a plain flat solid magenta (#FF00FF) background, no shadow, nothing else in frame"
+KEY_BG_ALT = "isolated on a plain flat solid bright green (#00FF00) background, no shadow, nothing else in frame"
 REDO = set()
 MANUAL = {"on": True}  # CLI one-offs run even while the factory is paused; factory jobs respect PAUSED
 
@@ -62,7 +72,7 @@ def world(spec, gen, seed):
     (gen / "src").mkdir(exist_ok=True)
     raw, up = gen / "src" / "world.png", gen / "src" / "world.up.png"
     if not raw.exists() or "world" in REDO:
-        zimage(f"{W.get('set') or W['bg']}. {style(W)}", raw, 1344, 1152, seed)  # 7:6 like 2240x1920
+        zimage(f"{lead(W)}{W.get('set') or W['bg']}. {style(W)}", raw, 1344, 1152, seed)  # 7:6 like 2240x1920
     src = raw
     if ESRGAN.exists():
         factory.run_heavy([str(ESRGAN), "-i", str(raw), "-o", str(up), "-m", str(ESRGAN.parent / "models"),
@@ -101,20 +111,27 @@ def chroma_key(im):
     border = np.concatenate([rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]])
     bg = np.median(border, axis=0)
     dist = np.sqrt(((rgb - bg) ** 2).sum(-1))
-    near = Image.fromarray(((dist < 90) * 255).astype(np.uint8)).copy()  # own buffer: floodfill is a no-op on array-backed images
+    # tolerance follows how noisy the backdrop really is: the model often paints a soft pink instead of #FF00FF, and a
+    # fixed wide tolerance then eats pale/pink parts of the object (white toothbrush, mushroom cap)
+    thr = float(np.clip(np.percentile(np.sqrt(((border - bg) ** 2).sum(-1)), 99) * 1.5 + 12, 30, 90))
+    near = Image.fromarray(((dist < thr) * 255).astype(np.uint8)).copy()  # own buffer: floodfill is a no-op on array-backed images
     for x, y in [(x, 0) for x in range(0, w, 8)] + [(x, h - 1) for x in range(0, w, 8)] + \
                 [(0, y) for y in range(0, h, 8)] + [(w - 1, y) for y in range(0, h, 8)]:
         if near.getpixel((x, y)) == 255:
             ImageDraw.floodfill(near, (x, y), 128)
     outside = np.asarray(near) == 128
-    soft = np.clip((dist - 40) / 70, 0, 1)  # partial alpha on anti-aliased rim pixels
+    soft = np.clip((dist - 0.45 * thr) / (0.8 * thr), 0, 1)  # partial alpha on anti-aliased rim pixels
     alpha = np.where(outside, 0.0, 1.0)
     rim = np.asarray(Image.fromarray((outside * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(5))) > 0
     alpha = np.where(rim & ~outside, np.minimum(alpha, soft), alpha)
     a = np.clip(alpha, 0, 1)[..., None]
     fg = np.where(a > 0, (rgb - (1 - a) * bg) / np.maximum(a, 1e-3), rgb)  # un-premultiply the backdrop colour
-    spill = np.clip(np.minimum(fg[..., 0], fg[..., 2]) - fg[..., 1], 0, None)[..., None]  # magenta seen through glass/plastic
-    fg = fg - spill * np.array([1, 0, 1])
+    if bg[1] > max(bg[0], bg[2]):  # green backdrop: green seen through glass/plastic
+        spill = np.clip(fg[..., 1] - np.maximum(fg[..., 0], fg[..., 2]), 0, None)[..., None]
+        fg = fg - spill * np.array([0, 1, 0])
+    else:  # magenta
+        spill = np.clip(np.minimum(fg[..., 0], fg[..., 2]) - fg[..., 1], 0, None)[..., None]
+        fg = fg - spill * np.array([1, 0, 1])
     out = np.dstack([np.clip(fg, 0, 255), a[..., 0] * 255]).astype(np.uint8)
     res = Image.fromarray(out, "RGBA")
     res.putalpha(res.getchannel("A").filter(ImageFilter.MinFilter(3)).point(lambda v: 0 if v < 20 else v))
@@ -156,7 +173,8 @@ def prop(spec, gen, name, seed, tries=3):
     why = ""
     for k in range(tries):
         if k or not raw.exists() or name in REDO:
-            zimage(f"{desc}, {KEY_BG}. {style(W)}", raw, 896, 896, seed + 7919 * k)
+            # a failed magenta cut usually means pink/purple/white parts melted into the backdrop: retry on green
+            zimage(f"{lead(W)}{desc}, {KEY_BG_ALT if k % 2 else KEY_BG}. {style(W)}", raw, 896, 896, seed + 7919 * k)
         im = chroma_key(Image.open(raw))
         ok, why = cut_ok(im)
         if ok:
