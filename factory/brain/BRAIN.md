@@ -258,8 +258,9 @@ Writing rules (the validator enforces most of them):
     things; the photo itself is never repainted), so you don't need `motion` just to avoid a static frame.
   - **AI ambience** — on a scene the video model animates (`motion` / `layout: video`), add `"sound": "<what it
     sounds like>"` (e.g. "deep rumbling roar of a giant planet's interior", "gentle waves and gulls") and the clip is
-    generated WITH its own matching sound, mixed quietly under the narrator. Use it on 1–2 atmospheric scenes
-    (space, ocean, storms, jungles), never on talky everyday scenes.
+    generated WITH its own matching sound, mixed quietly under the narrator. Owner-approved: give EVERY AI-animated
+    scene a `sound` that fits what is on screen (space, ocean, storms, kitchens, crowds…). Skip it only where silence
+    is the point.
 - `cta`: a question that invites comments, ≤6 words on screen; `img` = index of a scene whose image to reuse.
   Use `"cta": null` if the last scene already ends the video.
 - `theme` should match the genre's default in genres.json unless the topic clearly wants another; pick an
