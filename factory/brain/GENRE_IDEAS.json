@@ -70,10 +70,11 @@
    "name": "AI experiments (matches the bio)",
    "pillar": "wildcard",
    "theme": "dark",
-   "status": "suggested",
+   "status": "approved",
    "examples": "AI rebuilds what extinct animals looked like (vs fossils); AI imagines Roman Rome \u2014 then the real facts",
    "why": "The bio promises AI experiments; AI/tech explainers are the fastest-growing faceless niche. Keep it ~10\u201315% and label AI clearly.",
-   "evidence": "AI/tech micro-explainers are listed as the fastest-growing faceless fact niche in 2025\u201326."
+   "evidence": "AI/tech micro-explainers are listed as the fastest-growing faceless fact niche in 2025\u201326.",
+   "decided": "2026-10-05T19:28:16"
   }
  ]
 }

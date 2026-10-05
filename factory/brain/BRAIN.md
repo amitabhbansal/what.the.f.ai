@@ -59,6 +59,28 @@ fit the brand "WTF facts, dug up by AI" and the pillar mix. Prefer series episod
 **Work in parallel when you can:** if you have a sub-agent / task tool, research and draft each idea in its own
 sub-agent at the same time (one per genre), then review all drafts yourself before validating.
 
+## C2. Trend radar — fresh discoveries (the owner asked for this)
+
+```bash
+.venv/bin/python scripts/trends.py 10        # top 40 stories of the last 10 days, most surprising + on-pillar first
+```
+
+It scans ScienceDaily, Phys.org, NASA, ESA, ESO, NOAA, Smithsonian, Live Science, Science News, BBC Science, Nature
+and Atlas Obscura, and drops topics we've already made. **Each run, make 1 (at most 2) of your ideas a fresh
+discovery** — but only if one is a genuine 9/10 for our page (an animal/space/history "no way" moment, not a dry lab
+result). If nothing qualifies, skip it; evergreen ideas are fine.
+
+- **Hook it as news**: "Scientists just found…", "This was discovered last week…", "NASA just photographed…". Put
+  the date/finding in the pitch so the owner sees why it's timely. Fresh topics should be approved and posted fast.
+- **Facts**: news articles are leads, not sources. Find the original press release (university, agency, museum —
+  EurekAlert often links it) and the paper or a second reputable outlet; put both in `sources`. Use careful
+  wording for single new studies ("may", "suggests") — never overstate.
+- **Pictures/video from their site**: a footage scene may list `"press_media": ["https://…jpg", "https://…mp4"]`
+  (1–3 direct URLs) from the **institution's own release** — those are published for media use with credit, so
+  they become candidates for that scene alongside stock (the Art Director still scores them). The validator only
+  accepts institution hosts (.edu, .gov, .ac.uk, NASA, ESA, ESO, museums… — `PRESS_OK` in `scripts/trends.py`).
+  **Never** use photos from news outlets (BBC, Live Science, Phys.org…) — those are agency/staff photos.
+
 ## 1. Showrunner — choose genres and angles
 
 ```bash

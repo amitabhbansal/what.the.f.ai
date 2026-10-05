@@ -251,12 +251,12 @@ def report(top=8):
     for slug, d in json.loads(DATA.read_text()).items():
         kinds.setdefault(d.get("kind", "?"), []).append(d["metrics"])
     if set(kinds) - {"?"}:
-        print("Format comparison (live footage vs animated explainer):")
+        print("Format comparison (🎥 footage reels vs ✏️ animated reels):")
         for k, ms in sorted(kinds.items()):
             if k == "?":
                 continue
             av = lambda f: sum((m.get(f) or 0) for m in ms) / len(ms)
-            print(f"  {k:9s} {len(ms):3d} reels · {av('views'):.0f} views · {av('ig_reels_avg_watch_time') / 1000:.1f}s avg watch · "
+            print(f"  {({'live': 'footage'}).get(k, k):9s} {len(ms):3d} reels · {av('views'):.0f} views · {av('ig_reels_avg_watch_time') / 1000:.1f}s avg watch · "
                   f"skip {av('reels_skip_rate'):.0f}% · {av('shares'):.1f} shares · {av('saved'):.1f} saves")
     print("Reels ranked by % watched (avg watch time ÷ length). Do more of the top, less of the bottom.")
     show = rows[:top] + [None] + rows[-top:] if len(rows) > 2 * top else rows

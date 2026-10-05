@@ -284,6 +284,26 @@ def search(query, out_dir, prefix, n=4, start=1, exclude=(), tier="licensed"):
     return found
 
 
+def press_media(urls, out_dir, prefix, query=""):
+    """Images/video named in a spec's press_media (an institution's own press release — trends.PRESS_OK), credited
+    to the host. Videos become 9:16 b-roll clips, images photo candidates; the Art Director still scores them."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    found = []
+    for k, url in enumerate(urls, 90):  # numeric ids ≥90 stay clear of the library/web candidates' numbering
+        host = urllib.parse.urlparse(url).netloc.replace("www.", "")
+        meta = dict(provider=f"press/{host}", url=url, title=f"press release media ({host})", creator=host,
+                    license="institution press-release media (credited)", page=url, query=query)
+        if re.search(r"\.(mp4|mov|webm|m4v)(\?|$)", url, re.I):
+            dst = out_dir / f"{prefix}-video-{k}.mp4"
+            if _fetch_vertical_clip(url, dst, 6.0):
+                found.append(dict(meta, kind="video", id=f"video-{k}", file=dst.name, poster=dst.with_suffix(".jpg").name))
+        else:
+            dst = out_dir / f"{prefix}-stock-{k}.jpg"
+            if _fetch_square(url, dst):
+                found.append(dict(meta, kind="stock", id=f"stock-{k}", file=dst.name))
+    return found
+
+
 # ───────────── stock VIDEO (b-roll) — full-screen 9:16 clips ─────────────
 def _pixabay_videos(q, n):
     key = _key("pixabay")

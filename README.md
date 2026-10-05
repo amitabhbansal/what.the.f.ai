@@ -166,6 +166,7 @@ Copilot Strategist (daily) reads Instagram analytics → steers the next ideas
 | `scripts/agents.py` | Art Director / Fixer / motion-prompt agents (local Ollama vision model) |
 | `scripts/stock.py` | free photo + footage search |
 | `scripts/dashboard.py` | the dashboard |
+| `scripts/trends.py` | trend radar: fresh discoveries from 13 science/history feeds for the Brain (press-release media allowed, credited) |
 | `scripts/insights.py` | Instagram analytics (posts matched to videos by cover frame, tagged live/animated) |
 | `scripts/carousel.py` | turns a finished reel into an Instagram carousel |
 | `factory/state/runs.jsonl`, `errors.log`, `events.log` | monitoring: one report per reel, full tracebacks, event log (not in git) |

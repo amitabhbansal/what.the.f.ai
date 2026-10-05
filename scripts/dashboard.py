@@ -428,6 +428,21 @@ def scene_rows(spec):
     return "".join(rows)
 
 
+KINDS = {"footage": ("🎥 Footage reel", "real photos + stock video (AI clips only where nothing real exists)"),
+         "animated": ("✏️ Animated reel", "a drawn world + props, explained by our robot")}
+
+
+def reel_kind(spec, slug=""):
+    """The two formats: 'footage' (real photos/video) or 'animated' (drawn world + robot) — a spec with a world."""
+    if not spec.get("world") and slug and (fx.ROOT / "specs" / f"{slug}.json").exists():
+        spec = load_spec_path(fx.ROOT / "specs" / f"{slug}.json")
+    return "animated" if spec.get("world") else "footage"
+
+
+def kind_badge(kind):
+    return f'<span class="badge kind kind-{kind}">{KINDS.get(kind, ("?",))[0]}</span>' if kind in KINDS else ""
+
+
 def idea_card(spec, revising_note=None):
     slug = spec.get("slug", "")
     tags = "".join(f'<span class="badge">{E(str(x))}</span>' for x in [spec.get("genre", "?"), spec.get("format", "?"), f"~{fx.est_seconds(spec):.0f}s" if spec.get("scenes") else "?s", f"{len(spec.get('scenes', []))} scenes", f"voice {spec.get('voice', '?')}"])
@@ -437,14 +452,23 @@ def idea_card(spec, revising_note=None):
              if music_file and (fx.MUSIC / f"{music_file}.mp3").exists() else "")
     srcs = "".join(f"<li>{safe_link(u)}</li>" for u in spec.get("sources", []))
     hashtags = " ".join("#" + E(str(h).lstrip("#")) for h in spec.get("hashtags", []))
+    kind = reel_kind(spec)
+    if kind == "animated":
+        look = (spec.get("world") or {}).get("look", "flat")
+        why = spec.get("why_animated", "")
+        fmt_line = f'{kind_badge(kind)} <b>{E(look)} look</b> — {KINDS[kind][1]}.' + (f' <span class="muted">Why not footage: {E(why)}</span>' if why else "")
+        switch = pform("revise", {"slug": slug, "note": "Make this a FOOTAGE reel instead (real photos + stock video), same topic."}, "🎥 Make it a footage reel", "ghost", confirm="Send it back to be rewritten as a footage reel?")
+    else:
+        fmt_line = f'{kind_badge(kind)} {KINDS[kind][1]}.'
+        switch = pform("revise", {"slug": slug, "note": "Make this an ANIMATED reel instead (drawn world + robot, BRAIN.md §3b), same topic — only if footage really can't show the payoff; otherwise keep it footage and say why."}, "✏️ Make it animated", "ghost", confirm="Send it back to be rewritten as an animated reel?")
     if revising_note is not None:
         actions = f'<div class="pitch">✏️ Being revised by the brain: “{E(revising_note)}”</div>'
     else:
-        actions = '<div class="actions">' + form("approve", slug, "✅ Approve", "ok") + form("revise", slug, "✏️ Request revision", "mid", True, "What should change?") + form("decline", slug, "🚫 Decline", "no", True, "Why? (teaches the brain)") + '</div>'
+        actions = '<div class="actions">' + form("approve", slug, "✅ Approve", "ok") + form("revise", slug, "✏️ Request revision", "mid", True, "What should change?") + form("decline", slug, "🚫 Decline", "no", True, "Why? (teaches the brain)") + switch + '</div>'
     return f"""
     <div class="card idea-card" id="idea-{E(slug)}">
       <div>
-        <h3 class="title">{E(spec.get('title', slug))}</h3><div class="tags">{tags}</div>
+        <h3 class="title">{E(spec.get('title', slug))}</h3><div class="fmt-line">{fmt_line}</div><div class="tags">{tags}</div>
         <div class="pitch"><b>Why it works:</b> {E(spec.get('pitch', ''))}</div>
         <table class="scene-table"><tr><th>#</th><th>On screen</th><th>Voiceover</th><th>Visual direction</th></tr>{scene_rows(spec)}</table>
         {actions}
@@ -620,7 +644,7 @@ def insights_rows():
         m = d.get("metrics", {})
         awt = (m.get("ig_reels_avg_watch_time") or 0) / 1000
         dur = d.get("seconds") or 0
-        rows.append({"slug": slug, "title": d.get("title") or slug, "genre": d.get("genre", "?"), "views": m.get("views") or 0, "reach": m.get("reach") or 0, "avg_watch": awt, "watch_pct": (100 * awt / dur) if dur else None, "skip": m.get("reels_skip_rate"), "shares": m.get("shares") or 0, "saves": m.get("saved") or 0, "permalink": d.get("permalink"), "synced": d.get("synced")})
+        rows.append({"slug": slug, "kind": {"live": "footage"}.get(d.get("kind"), d.get("kind")), "title": d.get("title") or slug, "genre": d.get("genre", "?"), "views": m.get("views") or 0, "reach": m.get("reach") or 0, "avg_watch": awt, "watch_pct": (100 * awt / dur) if dur else None, "skip": m.get("reels_skip_rate"), "shares": m.get("shares") or 0, "saves": m.get("saved") or 0, "permalink": d.get("permalink"), "synced": d.get("synced")})
     rows.sort(key=lambda r: (r["views"], r["shares"], r["saves"]), reverse=True)
     return rows
 
@@ -850,7 +874,7 @@ def library_items():
                        + (f"<ul>{items}</ul>" if items else "") + "</div>")
         else:
             qa_html = ""
-        out.append(f'<div class="card reel"><div class="poster">{poster_html}</div><div class="reel-body"><h3>{E(spec.get("title", slug))}</h3><div class="tiny muted">{E(slug)} · {E(v.parent.name)}</div>{qa_html}{top_badge}{metrics}<div class="caption-block small">{E(cap) if cap else "Caption missing."}</div><div class="hashtags">{hash_chips}</div><div class="copy-row"><button type="button" class="ghost" data-copy="{E(copy_text, quote=True)}" data-copy-label="Caption copied">Copy caption</button>{pinned_btn}{alt_btn}<a class="btn" href="{rel_media("out", v)}" download>Download</a></div>{car_html}<div class="actions"><a class="btn ghost" href="{rel_media("out", txt)}" target="_blank">Sources</a>' + pform("delete-reel", {"slug": slug}, "🗑 Delete", "no", confirm="Delete this reel and its working data? This cannot be undone.") + '</div></div></div>')
+        out.append(f'<div class="card reel"><div class="poster">{poster_html}</div><div class="reel-body"><h3>{E(spec.get("title", slug))}</h3><div class="tiny muted">{kind_badge(reel_kind(spec, slug))} {E(slug)} · {E(v.parent.name)}</div>{qa_html}{top_badge}{metrics}<div class="caption-block small">{E(cap) if cap else "Caption missing."}</div><div class="hashtags">{hash_chips}</div><div class="copy-row"><button type="button" class="ghost" data-copy="{E(copy_text, quote=True)}" data-copy-label="Caption copied">Copy caption</button>{pinned_btn}{alt_btn}<a class="btn" href="{rel_media("out", v)}" download>Download</a></div>{car_html}<div class="actions"><a class="btn ghost" href="{rel_media("out", txt)}" target="_blank">Sources</a>' + pform("delete-reel", {"slug": slug}, "🗑 Delete", "no", confirm="Delete this reel and its working data? This cannot be undone.") + '</div></div></div>')
     return out
 
 
@@ -871,7 +895,7 @@ def render_analytics():
         watch = "—" if r["watch_pct"] is None else f'{r["watch_pct"]:.0f}%'
         skip = "—" if r["skip"] is None else f'{float(r["skip"]):.1f}%'
         title = safe_link(r["permalink"]) if r.get("permalink") else E(r["title"])
-        tr.append(f'<tr><td><b>{E(r["title"][:90])}</b><div class="tiny muted">{E(r["slug"])} · {E(r["genre"])} · synced {E(str(r.get("synced") or ""))}</div></td><td><b>{r["views"]}</b><div class="bar"><i style="width:{int(100*r["views"]/max_views)}%"></i></div></td><td>{r["avg_watch"]:.1f}s<br><span class="tiny muted">{watch} watched</span></td><td>{skip}</td><td>{r["shares"]}</td><td>{r["saves"]}</td><td>{title}</td></tr>')
+        tr.append(f'<tr><td><b>{E(r["title"][:90])}</b><div class="tiny muted">{kind_badge(r.get("kind"))} {E(r["slug"])} · {E(r["genre"])} · synced {E(str(r.get("synced") or ""))}</div></td><td><b>{r["views"]}</b><div class="bar"><i style="width:{int(100*r["views"]/max_views)}%"></i></div></td><td>{r["avg_watch"]:.1f}s<br><span class="tiny muted">{watch} watched</span></td><td>{skip}</td><td>{r["shares"]}</td><td>{r["saves"]}</td><td>{title}</td></tr>')
     return '<div class="section-head"><div><h2>Analytics</h2><p>Sorted by views. Higher saves/shares usually mean topics worth repeating.</p></div></div><div class="card table-scroll"><table class="analytics-table"><tr><th>Reel</th><th>Views</th><th>Avg watch</th><th>Skip</th><th>Shares</th><th>Saves</th><th>Post</th></tr>' + "".join(tr) + '</table></div>'
 
 
@@ -1095,7 +1119,7 @@ NAV_FIX = """
 .qa{margin:8px 0;padding:8px 10px;border-radius:12px;font-size:12.5px;border:1px solid var(--line)}.qa ul{margin:6px 0 0;padding-left:18px}
 .qa.ok{background:rgba(119,227,155,.08);border-color:rgba(119,227,155,.35)}.qa.warn{background:rgba(255,184,107,.09);border-color:rgba(255,184,107,.45)}
 .top-performer{margin:8px 0;padding:8px 10px;border:1px solid rgba(255,212,0,.45);background:rgba(255,212,0,.11);border-radius:12px;color:#fff2a1;font-size:12px;font-weight:950}
-.genre-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:16px}.genre-help,.genre-stat{background:rgba(0,0,0,.18);border:1px solid var(--line);border-radius:16px;padding:12px}.genre-help{display:flex;align-items:center;color:#dbe5f5;font-weight:850}.genre-stat b{display:block;font-size:18px;line-height:1.15}.genre-stat span{display:block;color:var(--muted);font-size:11px;font-weight:850;text-transform:uppercase;letter-spacing:.05em;margin-top:3px}.pillar-card{margin-bottom:16px}.pillar-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px}.pillar-head h3{margin:0}.genre-list{display:grid;gap:10px}.genre-row{display:grid;grid-template-columns:minmax(180px,1fr) minmax(360px,1.5fr) auto;gap:12px;align-items:center;padding:12px;border:1px solid var(--line);background:rgba(255,255,255,.032);border-radius:16px}.genre-row.off{opacity:.62;filter:grayscale(.45)}.genre-title{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.genre-title h3{margin:0}.genre-examples{margin-top:5px;color:var(--muted);font-size:12.5px}.genre-note{margin-top:6px;color:#ffd18b;font-size:12px;font-weight:900}.genre-metrics{display:grid;grid-template-columns:repeat(3,minmax(94px,1fr));gap:8px}.genre-metrics .genre-stat{padding:8px;border-radius:12px}.genre-metrics .genre-stat b{font-size:15px}.genre-switch form{display:flex}.toggle.on{background:linear-gradient(135deg,#86f7a9,#38d983);color:#07110b;border-color:#a3ffbd}.toggle.off{background:rgba(255,255,255,.04);color:#a9b4c7}.genre-idea .robot-take{margin:10px 0}.decided-genres{margin-top:14px}.decided-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-top:1px solid var(--line)}.badge.good{border-color:rgba(119,227,155,.35);color:#bcf8cf;background:rgba(119,227,155,.09)}
+.genre-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:16px}.genre-help,.genre-stat{background:rgba(0,0,0,.18);border:1px solid var(--line);border-radius:16px;padding:12px}.genre-help{display:flex;align-items:center;color:#dbe5f5;font-weight:850}.genre-stat b{display:block;font-size:18px;line-height:1.15}.genre-stat span{display:block;color:var(--muted);font-size:11px;font-weight:850;text-transform:uppercase;letter-spacing:.05em;margin-top:3px}.pillar-card{margin-bottom:16px}.pillar-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px}.pillar-head h3{margin:0}.genre-list{display:grid;gap:10px}.genre-row{display:grid;grid-template-columns:minmax(180px,1fr) minmax(360px,1.5fr) auto;gap:12px;align-items:center;padding:12px;border:1px solid var(--line);background:rgba(255,255,255,.032);border-radius:16px}.genre-row.off{opacity:.62;filter:grayscale(.45)}.genre-title{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.genre-title h3{margin:0}.genre-examples{margin-top:5px;color:var(--muted);font-size:12.5px}.genre-note{margin-top:6px;color:#ffd18b;font-size:12px;font-weight:900}.genre-metrics{display:grid;grid-template-columns:repeat(3,minmax(94px,1fr));gap:8px}.genre-metrics .genre-stat{padding:8px;border-radius:12px}.genre-metrics .genre-stat b{font-size:15px}.genre-switch form{display:flex}.toggle.on{background:linear-gradient(135deg,#86f7a9,#38d983);color:#07110b;border-color:#a3ffbd}.toggle.off{background:rgba(255,255,255,.04);color:#a9b4c7}.genre-idea .robot-take{margin:10px 0}.decided-genres{margin-top:14px}.decided-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-top:1px solid var(--line)}.fmt-line{margin:8px 0 6px;font-size:13px;line-height:1.5}.badge.kind{font-weight:900}.badge.kind-footage{border-color:rgba(110,190,255,.45);color:#cfe8ff;background:rgba(110,190,255,.12)}.badge.kind-animated{border-color:rgba(255,170,90,.5);color:#ffe0bf;background:rgba(255,170,90,.13)}.badge.good{border-color:rgba(119,227,155,.35);color:#bcf8cf;background:rgba(119,227,155,.09)}
 @media (max-width:900px){.genre-summary{grid-template-columns:1fr}.genre-row{grid-template-columns:1fr}.genre-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.genre-switch{justify-self:start}}
 @media (max-width:1099px){
   .nav-wrap{position:static}

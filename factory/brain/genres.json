@@ -193,5 +193,13 @@
   "theme": "pastel",
   "pillar": "weird-animals",
   "enabled": true
+ },
+ {
+  "id": "ai-experiments",
+  "name": "AI experiments (matches the bio)",
+  "examples": "AI rebuilds what extinct animals looked like (vs fossils); AI imagines Roman Rome \u2014 then the real facts",
+  "theme": "dark",
+  "pillar": "wildcard",
+  "enabled": true
  }
 ]

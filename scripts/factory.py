@@ -26,7 +26,7 @@ State (factory/state/): PAUSED, worker.pid, dashboard.pid, history.jsonl, feedba
 Heavy work runs strictly one-at-a-time (FLUX, LTX, render) so a 16 GB Mac stays alive; light work
 (voiceover for the next video) runs alongside it.
 """
-import io, json, os, re, signal, shutil, subprocess, sys, time, datetime, pathlib, threading
+import io, json, os, re, signal, shutil, subprocess, sys, time, datetime, pathlib, threading, urllib.parse
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -280,6 +280,19 @@ def validate_spec(spec):
             errs.append(f"scene {i}: img prompt must include 'no text'")
         if s.get("hi") and s["hi"].lower().strip("?.!,") not in s["text"].lower():
             errs.append(f"scene {i}: hi word must appear in text")
+        pm = s.get("press_media")
+        if pm is not None:
+            import trends
+            if anim:
+                errs.append(f"scene {i}: press_media is for footage reels only")
+            elif not isinstance(pm, list) or not 1 <= len(pm) <= 3 or not all(isinstance(u, str) and u.startswith("http") for u in pm):
+                errs.append(f"scene {i}: press_media must be a list of 1–3 direct image/video URLs")
+            else:
+                for u in pm:
+                    if not trends.press_ok(u):
+                        errs.append(f"scene {i}: press_media {urllib.parse.urlparse(u).netloc} isn't an institution/press-release host "
+                                    "(news outlets' photos aren't ours to reuse — use the original university/agency release; "
+                                    "see scripts/trends.py PRESS_OK)")
         if s.get("motion"):
             clips += 1
             if not s.get("img"):
@@ -1652,6 +1665,9 @@ def scout(spec):
         sc = spec["scenes"][i]
         q = sc.get("stock") or sc.get("broll")
         real = scene_visual(sc) == "real"
+        if sc.get("press_media") and not any(c.get("provider", "").startswith("press/") for c in cands(slug, i)):
+            save_cands(slug, i, cands(slug, i) + stock.press_media(sc["press_media"], g / "cand", "%02d" % i,
+                                                                  sc.get("text", "")))
         if q and real and not any(c["kind"] == "stock" and not c.get("provider", "").startswith("web/") for c in cands(slug, i)):
             add_stock_candidates(slug, i, q)
         if q and real and not _web_done(slug, i, q):
