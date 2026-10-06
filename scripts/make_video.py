@@ -676,7 +676,7 @@ def build(spec, proj):
     pub.mkdir(parents=True, exist_ok=True)
     for old in pub.glob("*.mp4"):  # rebuilt below from assets/gen — never reuse footage the factory has since dropped
         old.unlink()
-    for p in [*gen.glob("*.png"), *gen.glob("*.jpg"), *gen.glob("world.json")]:
+    for p in [*gen.glob("*.png"), *gen.glob("*.jpg"), *gen.glob("world.json"), *gen.glob("*.labels.json")]:
         shutil.copy(p, pub / p.name)
     from layout_cinema import BRAND
     mark = ROOT / BRAND.get("mark", "assets/brand/mark.png")

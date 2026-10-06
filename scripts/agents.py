@@ -129,6 +129,64 @@ def locate(path, line):
     return {"bbox": tuple(v / 1000 for v in b), "focus": (p[0] / 1000, p[1] / 1000)}
 
 
+BOX_SCHEMA = {"type": "object", "properties": {"found": {"type": "boolean"},
+    "bbox": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 1000}, "minItems": 4, "maxItems": 4}},
+    "required": ["found", "bbox"]}
+POINT_SCHEMA = {"type": "object", "properties": {"found": {"type": "boolean"},
+    "point": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 1000}, "minItems": 2, "maxItems": 2}},
+    "required": ["found", "point"]}
+
+
+def point_parts(path, parts):
+    """Callout labels: where is each named part in the picture? parts = ["the hard orange outer shell", …] →
+    [(x, y) as 0..1 fractions or None per part]. Two stages, because the vision model guesses when asked for
+    several small parts at once: find the subject, zoom into it, then point at one part per question — the point
+    must land ON the part so a label's leader line touches the right thing."""
+    import io
+    from PIL import Image
+    global THUMB
+    try:
+        im = Image.open(path).convert("RGB")
+    except Exception:
+        return [None] * len(parts)
+    W, H = im.size
+    old, THUMB = THUMB, 768
+    try:
+        img = _thumb_b64(path, vertical=False)
+    finally:
+        THUMB = old
+    x1, y1, x2, y2 = 0.0, 0.0, 1.0, 1.0
+    if img:
+        try:
+            r = json.loads(_chat("Bounding box [x1, y1, x2, y2] (0-1000 relative) of the main subject — all of it, "
+                                 "including small parts right next to it.", img, BOX_SCHEMA, timeout=180))
+            b = r.get("bbox") or []
+            if r.get("found") and len(b) == 4 and b[2] - b[0] > 40 and b[3] - b[1] > 40:
+                x1, y1, x2, y2 = (v / 1000 for v in b)
+                mx, my = (x2 - x1) * .12, (y2 - y1) * .12
+                x1, y1, x2, y2 = max(0, x1 - mx), max(0, y1 - my), min(1, x2 + mx), min(1, y2 + my)
+        except Exception:
+            pass
+    crop = im.crop((int(x1 * W), int(y1 * H), int(x2 * W), int(y2 * H)))
+    crop = crop.resize((1024, max(1, int(1024 * crop.height / crop.width))))
+    buf = io.BytesIO()
+    crop.save(buf, "JPEG", quality=90)
+    cimg = base64.b64encode(buf.getvalue()).decode()
+    out = []
+    for part in parts:
+        prompt = (f"Point to {part} in this picture. Give ONE point [x, y] (0-1000 relative coordinates) that lies "
+                  f"directly on pixels that belong to {part} — not on a hole, the background or a different part. "
+                  "found=false if it is not clearly visible.")
+        try:
+            q = json.loads(_chat(prompt, cimg, POINT_SCHEMA, timeout=180))
+            pt = q.get("point") or []
+            out.append((x1 + (x2 - x1) * pt[0] / 1000, y1 + (y2 - y1) * pt[1] / 1000)
+                       if q.get("found") and len(pt) == 2 else None)
+        except Exception:
+            out.append(None)
+    return out
+
+
 JUDGE_SCHEMA = {"type": "object", "properties": {
     "subject_shown": {"type": "string"},
     "wrong_main_subject": {"type": "boolean"},

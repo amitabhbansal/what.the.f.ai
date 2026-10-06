@@ -104,6 +104,11 @@ Z-Image (`scripts/anim_assets.py`, cut-outs self-checked and redrawn), then goes
   (`transform.robot_in`, reference `assets/brand/robot.png`); every remaining still gets a depth-parallax camera move
   (`scripts/parallax.py`, Depth Pro via mflux, `factory.PARALLAX`). Animated reels: the mascot lip-syncs with
   phoneme visemes (`mascot.visemes`). Before/after demos: dashboard → From your admin → 🧪 Lab (`output/lab/compare/`).
+- Reference-quality formats: **hero/studio reels** (spec `hero` + scene `state` / `hero_shot` / `callouts`) — one
+  studio shot edited per scene (`factory.ensure_hero` / `add_hero_candidate`), callout points from
+  `agents.point_parts` → `gen/NN.labels.json`, drawn by `layout_cinema.callouts` (labelled scenes get no AI motion /
+  parallax). **Map stories** — maps on most scenes, camera continues from the previous map; overlays `heat` / `flow`
+  / `icons` / `count` in `infographic.py` MAP.
 - Sleep: the worker holds a `caffeinate` no-sleep assertion while work is queued and during every heavy job; job
   timeouts and logged durations use awake time (`time.monotonic`), and a "💤 the Mac slept" event is logged when a job
   spans a sleep. Closing the MacBook lid still sleeps the Mac (macOS rule) — the factory then only crawls along in

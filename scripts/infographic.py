@@ -145,6 +145,34 @@ function draw(t){
     ctx.beginPath();ctx.arc(p[0],p[1],18+60*pulse,0,7);ctx.strokeStyle=`rgba(255,255,255,${.6*(1-pulse)*pk})`;ctx.lineWidth=4;ctx.stroke();
     ctx.beginPath();ctx.arc(p[0],p[1],16*pk,0,7);ctx.fillStyle=ACC;ctx.fill();ctx.lineWidth=5;ctx.strokeStyle="#fff";ctx.stroke();
     if(pn.label)pill(p[0],p[1]-80,pn.label,40,"#fff","#0b0b0b",pk);});
+  const front=at=>d3.geoDistance(at,[c[0],c[1]])<Math.PI/2;
+  const TONE={warm:"255,110,40",hot:"255,60,40",cold:"90,200,255",wet:"80,150,255",dry:"240,190,90"};
+  (S.heat||[]).forEach((h,i)=>{const hk=out(seg(t,t1+.3*i,t1+.3*i+1.1));if(hk<=0)return;
+    const col=TONE[h.tone]||TONE.warm, pul=.82+.18*Math.sin(t*3.2+i);
+    for(const [r,a,b] of [[1,.30,40],[.62,.42,26],[.3,.55,14]]){ctx.save();ctx.filter=`blur(${b}px)`;ctx.beginPath();
+      path(d3.geoCircle().center(h.at).radius(h.km/111.2*r*(.6+.4*hk))());ctx.fillStyle=`rgba(${col},${a*hk*pul})`;ctx.fill();ctx.restore();}
+    const p=proj(h.at);if(h.label&&p&&front(h.at))pill(p[0],p[1],h.label,34,`rgb(${col})`,"#0b0b0b",hk);});
+  (S.flow||[]).forEach((fl,i)=>{const pts=[];const P=fl.path||[];
+    for(let j=0;j<P.length-1;j++){const f=d3.geoInterpolate(P[j],P[j+1]);for(let q=0;q<=30;q++)pts.push(f(q/30));}
+    if(pts.length<2)return;const fk=seg(t,t1+.2*i,t1+.2*i+1.4);if(fk<=0)return;
+    const n=Math.max(2,Math.round(pts.length*fk)), col=TONE[fl.tone]||"255,255,255";
+    ctx.save();ctx.lineCap="round";ctx.beginPath();path({type:"LineString",coordinates:pts.slice(0,n)});
+    ctx.strokeStyle=`rgba(${col},.25)`;ctx.lineWidth=14;ctx.stroke();
+    ctx.setLineDash([34,26]);ctx.lineDashOffset=-t*140;ctx.strokeStyle=`rgba(${col},.95)`;ctx.lineWidth=6;ctx.stroke();ctx.restore();
+    const e=proj(pts[n-1]), e0=proj(pts[Math.max(0,n-4)]);
+    if(e&&e0&&front(pts[n-1])){const ang=Math.atan2(e[1]-e0[1],e[0]-e0[0]);ctx.save();ctx.translate(e[0],e[1]);ctx.rotate(ang);
+      ctx.beginPath();ctx.moveTo(14,0);ctx.lineTo(-16,-14);ctx.lineTo(-16,14);ctx.closePath();ctx.fillStyle=`rgb(${col})`;ctx.fill();ctx.restore();}
+    if(fl.label&&fk>=1){const m=proj(pts[Math.floor(pts.length/2)]);if(m&&front(pts[Math.floor(pts.length/2)]))pill(m[0],m[1]-50,fl.label,32,"#fff","#0b0b0b",out(seg(t,t1+.2*i+1.4,t1+.2*i+1.8)));}});
+  (S.icons||[]).forEach((ic,i)=>{const at0=t1+.35+.3*i, ik=seg(t,at0,at0+.45);if(ik<=0)return;
+    const p=proj(ic.at);if(!p||!front(ic.at))return;const bo=ik<1?1+.35*Math.sin(ik*Math.PI):1, s=86*out(ik)*bo, bob=6*Math.sin(t*2.4+i);
+    ctx.save();ctx.font=`${s}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;ctx.textAlign="center";ctx.textBaseline="middle";
+    ctx.shadowColor="rgba(0,0,0,.6)";ctx.shadowBlur=18;ctx.fillText(ic.icon||"📍",p[0],p[1]+bob);ctx.restore();
+    if(ic.label)pill(p[0],p[1]+70,ic.label,32,"rgba(10,14,24,.85)","#fff",out(seg(t,at0+.2,at0+.6)));});
+  if(S.count){const ck=ease(seg(t,t1,t1+Math.min(1.6,DUR-t1-.6))), a=out(seg(t,t1-.2,t1+.3));if(a>0){
+    const v=S.count.to*ck, txt=(S.count.prefix||"")+(S.count.to>=1e4?Math.round(v).toLocaleString("en-US"):S.count.to%1?v.toFixed(1):Math.round(v).toString())+(S.count.suffix||"");
+    ctx.save();ctx.globalAlpha=a;ctx.textAlign="center";ctx.textBaseline="alphabetic";ctx.font="900 128px Montserrat, Inter, sans-serif";
+    ctx.shadowColor="rgba(0,0,0,.7)";ctx.shadowBlur=30;ctx.fillStyle="#fff";ctx.fillText(txt,540,1560);
+    if(S.count.label){ctx.font="800 40px Montserrat, Inter, sans-serif";ctx.fillStyle=ACC;ctx.fillText(S.count.label.toUpperCase(),540,1620);}ctx.restore();}}
   if(!VECTOR){ctx.font="700 22px Montserrat, Inter, sans-serif";ctx.fillStyle="rgba(255,255,255,.42)";ctx.textAlign="right";ctx.textBaseline="bottom";ctx.fillText("Imagery: NASA Blue Marble",1042,1850);}
 }"""
 
@@ -335,8 +363,21 @@ def check(kind, d):
             e.append("map.route must be a list of [lon, lat]")
         if d.get("ring") and (not _lonlat(d["ring"].get("at")) or not 0 < d["ring"].get("km", 0) < 20000):
             e.append("map.ring must be {at: [lon, lat], km}")
-        if not (d.get("pins") or d.get("route") or d.get("ring") or d.get("highlight")):
-            e.append("map needs something to show: pins, route, ring or highlight")
+        for h in d.get("heat", []):
+            if not _lonlat(h.get("at")) or not 50 <= h.get("km", 0) <= 6000 or len(h.get("label", "")) > 22:
+                e.append("map.heat: each {at: [lon, lat], km 50–6000, tone warm|hot|cold|wet|dry, label ≤ 22 chars}")
+        for f in d.get("flow", []):
+            if not isinstance(f.get("path"), list) or len(f["path"]) < 2 or not all(_lonlat(p) for p in f["path"]) \
+                    or len(f.get("label", "")) > 22:
+                e.append("map.flow: each {path: [[lon, lat], ≥2 points], tone, label ≤ 22 chars}")
+        for ic in d.get("icons", []):
+            if not _lonlat(ic.get("at")) or not isinstance(ic.get("icon"), str) or len(ic.get("label", "")) > 22:
+                e.append("map.icons: each {at: [lon, lat], icon: one emoji, label ≤ 22 chars}")
+        if d.get("count") is not None and not (isinstance(d["count"], dict) and isinstance(d["count"].get("to"), (int, float))
+                                               and len(d["count"].get("label", "")) <= 30):
+            e.append("map.count must be {to: number, label ≤ 30 chars, prefix?, suffix?}")
+        if not any(d.get(k) for k in ("pins", "route", "ring", "highlight", "heat", "flow", "icons", "count")):
+            e.append("map needs something to show: pins, route, ring, highlight, heat, flow, icons or count")
         if d.get("highlight"):
             names = {f["properties"].get("name", "").lower() for f in
                      json.loads((NM / "world-atlas" / "countries-50m.json").read_text())["objects"]["countries"]["geometries"]

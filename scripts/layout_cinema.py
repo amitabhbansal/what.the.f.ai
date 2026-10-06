@@ -62,6 +62,72 @@ def title_size(text, big):
     return 64 if n <= 20 else 58 if n <= 28 else 52
 
 
+LABEL_TOP, LABEL_BOTTOM = 560, 1050  # callout text (≈60 px tall) stays between the headline and the karaoke captions (y≥1150)
+
+
+def callouts(P, f, proj_dir, mw, mh, dx, dy, dur, js):
+    """Popcorn-anatomy style part labels: a dot ON the part, a thin elbow leader line, an elegant serif label at the
+    near edge. Points come from gen/NN.labels.json (the vision model pointed at each part). Returns overlay HTML in the
+    picture's own coordinates (it lives inside the camera div)."""
+    import json
+    lf = proj_dir / "public" / "img" / ("%02d.labels.json" % f["idx"])
+    if not f.get("callouts") or not lf.exists():
+        return ""
+    try:
+        pts = json.loads(lf.read_text()).get("labels") or []
+    except Exception:
+        return ""
+    ox, oy = dx // 2, dy // 2  # picture px → screen px offset (centred crop)
+    marks = []
+    for l in pts:
+        sx, sy = l["x"] * mw - ox, l["y"] * mh - oy
+        if 40 < sx < W - 40 and 330 < sy < 1560:  # the part is on screen and clear of the header
+            marks.append([sx, sy, l["text"]])
+    if not marks:
+        return ""
+    marks.sort(key=lambda m: m[1])
+    rows = {"L": [], "R": []}
+    for sx, sy, t in marks:
+        rows["L" if sx < W / 2 else "R"].append([sx, sy, t])
+    ly = []
+    for side, rs in rows.items():  # one stack per side, just above its highest dot; the dot farthest from the edge gets the
+        if not rs:                  # top row, so the right-angle leaders (up from the dot, across to the label) never cross
+            continue
+        rs.sort(key=lambda r: -r[0] if side == "L" else r[0])
+        n = len(rs)
+        top = min(r[1] for r in rs) - 90 - 110 * (n - 1)
+        top = max(LABEL_TOP, min(top, LABEL_BOTTOM - 110 * (n - 1)))
+        ly += [(sx, sy, t, side, top + 110 * k) for k, (sx, sy, t) in enumerate(rs) if top + 110 * k <= LABEL_BOTTOM]
+    svg, txt = [], []
+    for k, (sx, sy, t, side, y) in enumerate(ly):
+        x0, y0 = sx + ox, sy + oy                       # dot, picture coords
+        lx = (SAFE_LEFT + ox) if side == "L" else (W - SAFE_LEFT + ox)
+        yy = y + 60 + oy                                # underline height of the label
+        d = f"M{x0:.0f},{y0:.0f} L{x0:.0f},{yy:.0f} L{lx:.0f},{yy:.0f}"
+        ln = abs(yy - y0) + abs(x0 - lx) + 40
+        svg.append(f'<circle class="{P}-dot" id="{P}-d{k}" cx="{x0:.0f}" cy="{y0:.0f}" r="11" fill="#fff" '
+                   f'stroke="rgba(0,0,0,.45)" stroke-width="3"/>'
+                   f'<circle id="{P}-r{k}" cx="{x0:.0f}" cy="{y0:.0f}" r="11" fill="none" stroke="#fff" stroke-width="3"/>'
+                   f'<path id="{P}-l{k}" d="{d}" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" '
+                   f'stroke-linejoin="round" stroke-dasharray="{ln:.0f}" stroke-dashoffset="{ln:.0f}" '
+                   f'style="filter:drop-shadow(0 2px 4px rgba(0,0,0,.7))"/>')
+        align = f"left:{lx:.0f}px" if side == "L" else f"right:{mw - lx:.0f}px;text-align:right"
+        txt.append(f'<div id="{P}-t{k}" style="position:absolute;{align};top:{y + oy:.0f}px;max-width:430px;'
+                   f'font-family:\'Playfair Display\',Georgia,serif;font-style:italic;font-weight:600;font-size:46px;'
+                   f'line-height:1.05;color:#fff;text-shadow:0 2px 10px rgba(0,0,0,.85),0 1px 2px rgba(0,0,0,.9)">'
+                   f'{E(t)}</div>')
+        at = 0.55 + 0.45 * k
+        js.append(f'tl.fromTo("#{P}-d{k}", {{ scale: 0, transformOrigin: "50% 50%" }}, '
+                  f'{{ scale: 1, duration: 0.25, ease: "back.out(3)" }}, {at:.2f});')
+        js.append(f'tl.fromTo("#{P}-r{k}", {{ scale: 1, opacity: .9, transformOrigin: "50% 50%" }}, '
+                  f'{{ scale: 2.6, opacity: 0, duration: 0.7, ease: "power2.out" }}, {at:.2f});')
+        js.append(f'tl.to("#{P}-l{k}", {{ strokeDashoffset: 0, duration: 0.4, ease: "power2.inOut" }}, {at + 0.12:.2f});')
+        js.append(f'tl.fromTo("#{P}-t{k}", {{ opacity: 0, x: {-24 if side == "L" else 24} }}, '
+                  f'{{ opacity: 1, x: 0, duration: 0.35, ease: "power3.out" }}, {at + 0.4:.2f});')
+    return (f'<svg width="{mw}" height="{mh}" viewBox="0 0 {mw} {mh}" style="position:absolute;inset:0;overflow:visible">'
+            + "".join(svg) + "</svg>" + "".join(txt))
+
+
 def owns_screen(f):
     """Motion graphics that draw their own labels — headline, captions and handle stay off them."""
     return any(f.get(k) for k in ("chart", "timeline", "scale"))
@@ -118,9 +184,16 @@ def frame(spec, f, dur, cue, proj_dir, n_steps, step_no):
         iw, ih = media_size(img)
         scale = max(W / iw, H / ih)
         mw, mh = round(iw * scale), round(ih * scale)
-        body.append(f'<img id="{P}-media" src="public/img/{img_ref}.png" style="width:{mw}px;height:{mh}px" alt="">')
         dx, dy = mw - W, mh - H
-        if dx > 60:  # landscape: slow pan across the whole picture
+        marks = callouts(P, f, proj_dir, mw, mh, dx, dy, dur, js) if L != "cta" else ""
+        body.append(f'<img id="{P}-media" src="public/img/{img_ref}.png" style="width:{mw}px;height:{mh}px" alt="">')
+        if marks:  # labels ride an identical camera move on a layer above the shade, so they stay glued to their parts
+            for sel in (f"#{P}-media", f"#{P}-marks"):
+                js.append(f'tl.fromTo("{sel}", {{ x: {-dx // 2}, y: {-dy // 2}, scale: 1.0, transformOrigin: "50% 50%" }}, '
+                          f'{{ x: {-dx // 2}, y: {-dy // 2}, scale: 1.05, duration: {dur + 0.5:.2f}, ease: "none" }}, 0);')
+        if marks:
+            pass  # camera already set with the labels
+        elif dx > 60:  # landscape: slow pan across the whole picture
             a, b = (0, -dx) if f["n"] % 2 else (-dx, 0)
             js.append(f'tl.fromTo("#{P}-media", {{ x: {a}, y: {-dy // 2}, scale: 1.04 }}, '
                       f'{{ x: {b}, y: {-dy // 2}, scale: 1.0, duration: {dur + 0.5:.2f}, ease: "none" }}, 0);')
@@ -130,6 +203,11 @@ def frame(spec, f, dur, cue, proj_dir, n_steps, step_no):
             js.append(f'tl.fromTo("#{P}-media", {{ x: {-dx // 2}, y: {-dy // 2}, scale: 1.0, transformOrigin: "50% 45%" }}, '
                       f'{{ x: {-dx // 2}, y: {-dy // 2}, scale: 1.12, duration: {dur + 0.5:.2f}, ease: "none" }}, 0);')
     body.append(f'<div id="{P}-shade"></div>')
+    if use_video or use_clip:
+        marks = ""
+    if marks:
+        body.append(f'<div id="{P}-marks" style="position:absolute;left:0;top:0;width:{mw}px;height:{mh}px;z-index:2;'
+                    f'pointer-events:none">{marks}</div>')
 
     # ── text layer (chart / timeline / scale clips fill the screen and carry their own labels — no text on top)
     if owns_screen(f) and use_video:

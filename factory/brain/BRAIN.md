@@ -260,6 +260,27 @@ Writing rules (the validator enforces most of them):
     Chart, scale and timeline clips own the whole screen: no headline, captions or handle are drawn over them (the
     narrator still speaks), and they show the scene `text` as their own title at the top. Prefer them off the hook
     scene. Map clips play with the captions on top. Chart `unit` is shown once above the bars — keep bar labels ≤ 28 chars.
+  - **Map story (El Niño style)** — for weather, oceans, migrations, climate, trade routes, "what happens across
+    the planet when…": put a `map` on MOST scenes (4–6) so the reel is one continuous satellite camera move. A map
+    scene without `from` starts where the previous scene's map ended, so the camera glides on. Besides pins/route/
+    ring/highlight, maps can show **`"heat": [{"at": [lon, lat], "km": 2000, "tone": "warm|hot|cold|wet|dry",
+    "label": "Warm Pacific"}]`** (glowing blob), **`"flow": [{"path": [[lon, lat], …], "tone": "cold", "label":
+    "Trade winds"}]`** (animated streamline with an arrow — winds, currents, migration), **`"icons": [{"at": [lon,
+    lat], "icon": "🌧", "label": "Heavy rain"}]`** (pop-in emoji with a tag) and **`"count": {"to": 40000000,
+    "label": "people affected", "prefix": "", "suffix": ""}`** (big count-up number). Use 1–3 overlays per scene,
+    each one telling THIS line of narration; one idea per scene.
+  - **Hero / studio reel (popcorn-anatomy style)** — for "what happens inside X" / "how X works" process topics
+    with ONE physical subject (popcorn, an egg, a match, a seed, a battery, an eye, a pearl…). Spec-level
+    `"hero": {"subject": "a popcorn kernel", "img": "<macro studio shot: the one subject alone, centred, dark
+    seamless background, soft rim light, no text>"}`. The factory shoots that hero once; each scene with
+    **`"state": "<the same subject in this step, e.g. sliced in half showing the white starch and a drop of water>"`**
+    is an EDIT of that same shot (same angle, light, background), so the reel looks like one designed sequence.
+    `"hero_shot": true` (max one scene, usually the hook) uses the hero unchanged. ≥3 hero scenes. Add
+    **`"callouts": [{"text": "Hard outer shell", "at": "the hard orange outer hull of the kernel"}]`** (1–4, text ≤26
+    chars, `at` = the exact visible part) on the anatomy beats: the vision model points at each part and the reel
+    draws a dot + thin leader line + elegant serif label on it. Callout scenes stay still (no AI motion) so labels
+    stay glued to their parts. A `transform` on ONE unlabelled hero scene (e.g. the kernel exploding into popcorn)
+    makes the payoff move. Hero scenes still need an `img` (fallback).
   - **Robot cameo** — `"robot": "<where in the picture>"` puts our robot into that scene's photo as a 3D toy (e.g.
     "standing on the cutting board next to the apple, looking at it"). Max ONE per reel, on the hook or the payoff
     — it's the page's signature, not a gimmick on every scene. Never on scenes with real people or press photos.

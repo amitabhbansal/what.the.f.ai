@@ -324,6 +324,24 @@ def validate_spec(spec):
                             "\"motion\": \"<how it changes>\"}")
             elif not s.get("img"):
                 errs.append(f"scene {i}: transform needs an img (the BEFORE picture)")
+        if s.get("state") is not None or s.get("hero_shot"):
+            if anim or not spec.get("hero"):
+                errs.append(f"scene {i}: state / hero_shot need a spec-level hero (footage reels only)")
+            elif s.get("state") is not None and not (isinstance(s["state"], str) and 4 <= words(s["state"]) <= 40):
+                errs.append(f"scene {i}: state must describe the hero's look in this scene, 4–40 words "
+                            "(e.g. \"the kernel sliced in half showing the white starch and a drop of water inside\")")
+            elif not s.get("img"):
+                errs.append(f"scene {i}: hero scenes still need an img (the fallback picture)")
+        lb = s.get("callouts")
+        if lb is not None:
+            if anim:
+                errs.append(f"scene {i}: callouts are for footage reels")
+            elif not isinstance(lb, list) or not 1 <= len(lb) <= 4 or not all(
+                    isinstance(l, dict) and isinstance(l.get("text"), str) and 2 <= len(l["text"]) <= 26
+                    and isinstance(l.get("at", ""), str) for l in lb):
+                errs.append(f"scene {i}: callouts must be 1–4 of {{\"text\": \"<≤26 chars>\", \"at\": \"<the exact part to point at>\"}}")
+            elif info or s.get("transform") or is_video_scene(s):
+                errs.append(f"scene {i}: callouts need a still picture (not a map/chart/transform/video scene)")
         if s.get("robot") and (anim or not s.get("img")):
             errs.append(f"scene {i}: robot (cameo in a photo) needs a footage-reel scene with an img")
         if "cite" in s and not (isinstance(s["cite"], str) and 3 <= len(s["cite"]) <= 52):
@@ -338,6 +356,15 @@ def validate_spec(spec):
         total += words(spec["cta"].get("vo", ""))
         if words(spec["cta"].get("text", "")) > 6:
             errs.append("cta text must be ≤6 words")
+    hero = spec.get("hero")
+    if hero is not None:
+        if anim or not isinstance(hero, dict) or not isinstance(hero.get("img"), str) or not 8 <= words(hero["img"]) <= 70:
+            errs.append("hero must be {\"subject\": \"<the one thing>\", \"img\": \"<studio shot prompt, 8–70 words, "
+                        "dark seamless background, no text>\"} on a footage reel")
+        elif sum(1 for s in spec["scenes"] if s.get("state") or s.get("hero_shot")) < 3:
+            errs.append("a hero reel needs ≥3 scenes with state / hero_shot (otherwise drop hero)")
+        elif sum(1 for s in spec["scenes"] if s.get("hero_shot")) > 1:
+            errs.append("only one hero_shot scene (the others need a state — one picture per scene)")
     if spec.get("art_style") is not None and not (isinstance(spec["art_style"], str) and 3 <= words(spec["art_style"]) <= 20):
         errs.append("art_style must be a 3–20 word style phrase appended to every AI image prompt")
     if spec.get("art_rules") is not None and not (isinstance(spec["art_rules"], str) and 5 <= words(spec["art_rules"]) <= 60):
@@ -943,11 +970,134 @@ def scene_visual(sc):
     return sc.get("visual") or ("real" if (sc.get("stock") or sc.get("broll")) else "concept")
 
 
+def is_hero_scene(spec, sc):
+    """Hero/studio reels (popcorn-anatomy style): ONE subject, shot once in a dark studio, then shown in successive
+    states (cut open, heated, popped…) — every scene is an edit of the same picture, so the reel feels designed."""
+    return bool(spec.get("hero")) and bool(sc.get("state") or sc.get("hero_shot"))
+
+
+def hero_path(slug):
+    return gen_dir(slug) / "src" / "hero.png"
+
+
+def ensure_hero(spec):
+    """The master studio shot every hero scene is edited from (one take per model, the Art Director keeps the best)."""
+    import agents
+    slug, hero = spec["slug"], spec["hero"]
+    out = hero_path(slug)
+    if out.exists():
+        return out
+    out.parent.mkdir(parents=True, exist_ok=True)
+    prompt = hero["img"]
+    if spec.get("art_style") and spec["art_style"].lower() not in prompt.lower():
+        prompt = f"{prompt.rstrip(' .')}, {spec['art_style']}"
+    note(slug, f"🎬 shooting the hero studio picture of {hero.get('subject', 'the subject')}")
+    takes = []
+    for k, (mid, label) in enumerate(engines.image_models()):
+        t = out.with_name(f"hero-{k}.png")
+        try:
+            run_heavy(engines.image_cmd(mid, prompt, 11 + 1000 * k, 640, 1136, t), timeout=900 if engines.engine() == "mlx" else 2400)
+        except InterruptedError:
+            raise
+        except Exception as e:
+            log(f"  ⚠ hero take {label} failed for {slug}: {str(e)[-200:]}")
+        if t.exists():
+            takes.append(t)
+    if not takes:
+        raise RuntimeError("no hero picture could be generated")
+    best, top = takes[0], -1
+    if agents.available() and len(takes) > 1:
+        pseudo = {"text": hero.get("subject", ""), "vo": f"A clean studio close-up of {hero.get('subject', 'the subject')}."}
+        for t in takes:
+            s = agents.judge(t, pseudo, spec["title"]).get("score") or 0
+            if s > top:
+                best, top = t, s
+    shutil.copy(best, out)
+    log(f"  🎬 hero {slug}: {best.name}" + (f" ({top}/10)" if top >= 0 else ""))
+    return out
+
+
+def add_hero_candidate(spec, i, seed=None):
+    """Scene i as an edit of the hero picture (its `state`), or the hero itself (`hero_shot`)."""
+    import transform
+    slug, sc = spec["slug"], spec["scenes"][i]
+    src = ensure_hero(spec)
+    cd = gen_dir(slug) / "cand"
+    cd.mkdir(parents=True, exist_ok=True)
+    seed = seed or 7 + i
+    cid = f"hero-{seed}"
+    out = cd / ("%02d-%s.png" % (i, cid))
+    if sc.get("state"):
+        note(slug, f"🎬 scene {i + 1}: editing the hero into “{sc['state'][:50]}”")
+        try:
+            transform.edit(src, sc["state"], out, seed=seed,
+                           extra="Keep the same subject, studio background, lighting, camera angle and framing. "
+                                 "Photorealistic macro photography, no text, no labels.")
+        except InterruptedError:
+            raise
+        except Exception as e:
+            log(f"  ⚠ hero edit failed for {slug}/{'%02d' % i}: {str(e)[-200:]}")
+            return None
+    else:
+        shutil.copy(src, out)
+    if not out.exists():
+        return None
+    lst = [c for c in cands(slug, i) if c["id"] != cid]
+    lst.append(dict(id=cid, kind="ai", file=out.name, prompt=sc.get("state") or "hero shot", seed=seed,
+                    provider="ai/hero-edit"))
+    save_cands(slug, i, lst)
+    return cid
+
+
+def point_labels(spec, i):
+    """Callout labels: find where each labelled part is in the chosen picture → gen/NN.labels.json (tied to the picture's
+    mtime, so a new pick re-points). Labels whose part the vision model can't find are dropped (no arrow to nowhere)."""
+    import agents
+    slug, sc = spec["slug"], spec["scenes"][i]
+    labels = sc.get("callouts") or []
+    g = gen_dir(slug)
+    img = next((p for p in (g / ("%02d.png" % i), g / ("%02d.jpg" % i)) if p.exists()), None)
+    out = g / ("%02d.labels.json" % i)
+    if not labels or not img:
+        out.unlink(missing_ok=True)
+        return []
+    stamp = img.stat().st_mtime
+    if out.exists():
+        try:
+            d = json.loads(out.read_text())
+            if d.get("mtime") == stamp and len(d.get("labels", [])) <= len(labels):
+                return d["labels"]
+        except Exception:
+            pass
+    if not agents.available():
+        return []
+    note(slug, f"📍 scene {i + 1}: pointing the {len(labels)} callout label(s) at their parts")
+    pts = agents.point_parts(img, [l.get("at") or l["text"] for l in labels])
+    got = [dict(text=l["text"], x=round(p[0], 4), y=round(p[1], 4)) for l, p in zip(labels, pts) if p]
+    out.write_text(json.dumps({"mtime": stamp, "labels": got}, indent=1))
+    log(f"  📍 {slug}/{'%02d' % i}: {len(got)}/{len(labels)} labels placed")
+    return got
+
+
 def direct_scene(spec, i):
     """Asset Scout + Art Director + Fixer for one scene. Returns (chosen_id, score or None, video_id or None)."""
     import agents
     slug, sc = spec["slug"], spec["scenes"][i]
     agent = agents.available()
+    if is_hero_scene(spec, sc):
+        if not any(c["id"].startswith("hero-") for c in cands(slug, i)):
+            add_hero_candidate(spec, i)
+        lst = _score_new(spec, i) if agent else cands(slug, i)
+        heroes = [c for c in lst if c["id"].startswith("hero-")]
+        b = _best(heroes) if agent else None
+        if agent and (not b or b["score"] < agents.ACCEPT) and sc.get("state") and len(heroes) < 2:
+            add_hero_candidate(spec, i, seed=100 + 10 * i)  # one retry with another seed
+            heroes = [c for c in _score_new(spec, i) if c["id"].startswith("hero-")]
+            b = _best(heroes)
+        if b and b["score"] >= agents.ACCEPT - 1 or heroes and not agent:
+            pick = b or heroes[0]
+            return pick["id"], (b["score"] if b else None), None
+        log(f"  🎬 {slug}/{'%02d' % i}: hero edit too weak — normal search")
     real = scene_visual(sc) == "real"
     taken = _taken(slug, i)
 
@@ -1289,10 +1439,16 @@ def gen_motion(spec):
     moving = set()
     _optional(f"infographics {slug}", make_infographics, spec, gen, moving)
     _optional(f"robot cameos {slug}", robot_cameos, spec, gen)
+    # callout-labelled scenes stay still: any camera or AI motion would slide the picture out from under its labels
+    pinned = {i for i in scenes if spec["scenes"][i].get("callouts") and i not in moving}
+    for i in pinned:
+        _optional(f"labels {slug}/{i}", point_labels, spec, i)
+        for f in ("%02d.clip.mp4", "%02d.broll.mp4"):
+            (gen / (f % i)).unlink(missing_ok=True)
     progress(slug, "video", 0, len(scenes), "placing stock footage")
     used_urls = set()
     for k, i in enumerate(scenes):
-        if i in moving:  # a map / chart / scale clip
+        if i in moving or i in pinned:  # a map / chart / scale clip, or a labelled still
             continue
         out = gen / ("%02d.broll.mp4" % i)
         vid = ch.get("%02d" % i, {}).get("video")
@@ -1338,7 +1494,8 @@ def gen_motion(spec):
     forced += [i for i in scenes if is_video_scene(spec["scenes"][i]) and i not in moving and i not in forced]
     # AI images and scenes with a motion prompt first; then real photos with a camera-only move (the subject itself is
     # never changed, and the Art Director rejects any warped clip)
-    extra = [i for i in scenes if i not in moving and i not in forced]
+    forced = [i for i in forced if i not in pinned]
+    extra = [i for i in scenes if i not in moving and i not in forced and i not in pinned]
     extra.sort(key=lambda i: (i != scenes[0], not spec["scenes"][i].get("motion"), kind(i) != "ai"))
     plan = forced + extra[:max(0, int(target) - len(moving) - len(forced))]
     plan = plan[:LTX_BUDGET]
@@ -1393,7 +1550,7 @@ def gen_motion(spec):
         log(f"  🎬 AI clip {slug}/{'%02d' % i} {time.monotonic() - t:.0f}s ({verdict.get('score')}/10)"
             + (" · smoothed + sharpened" if enh else ""))
     progress(slug, step=len(plan), detail=f"{len(moving)}/{len(scenes)} scenes move")
-    _optional(f"parallax {slug}", parallax_stills, spec, gen, [i for i in scenes if i not in moving], moving)
+    _optional(f"parallax {slug}", parallax_stills, spec, gen, [i for i in scenes if i not in moving and i not in pinned], moving)
     log(f"  🎥 {slug}: {len(moving)}/{len(scenes)} scenes move")
 
 
@@ -1476,6 +1633,9 @@ def make_infographics(spec, gen, moving):
         out, stamp = gen / ("%02d.broll.mp4" % i), gen / ("%02d.info.json" % i)
         secs = round(scene_seconds(slug, i), 1)
         d = dict(sc[k])
+        prev = spec["scenes"][i - 1].get("map") if i else None
+        if k == "map" and "from" not in d and isinstance(prev, dict) and prev.get("to"):
+            d["from"] = prev["to"]  # map stories: the camera glides on from where the last map scene ended
         if k in ("chart", "scale", "timeline") and sc.get("text"):  # the clip owns the screen, so it carries the scene's headline
             d.setdefault("title", sc["text"])
         key = json.dumps([k, d, secs], sort_keys=True)
