@@ -733,7 +733,7 @@ def build(spec, proj):
     if is_cinema(spec):
         import layout_cinema as lc
         (proj / ".hyperframes").mkdir(exist_ok=True)
-        (proj / ".hyperframes" / "caption-skin.html").write_text(lc.caption_skin(spec.get("accent")))
+        (proj / ".hyperframes" / "caption-skin.html").write_text(lc.caption_skin(spec.get("accent"), [f["n"] for f in fr if f.get("timeline") and f["layout"] in ("hook", "photo", "video") and (pub / ("%02d.broll.mp4" % f["idx"])).exists()]))
     run(["node", str(FE / "captions.mjs"), "build", "--storyboard", "./STORYBOARD.md", "--audio-meta", "./audio_meta.json",
          "--hyperframes", ".", "--out", "./caption_groups.json"], proj)
     run(["node", str(FE / "assemble-index.mjs"), "--storyboard", "./STORYBOARD.md", "--hyperframes", "."], proj)

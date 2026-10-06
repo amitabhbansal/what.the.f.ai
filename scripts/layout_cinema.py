@@ -124,7 +124,9 @@ def frame(spec, f, dur, cue, proj_dir, n_steps, step_no):
                       f'{{ x: {-dx // 2}, y: {-dy // 2}, scale: 1.12, duration: {dur + 0.5:.2f}, ease: "none" }}, 0);')
     body.append(f'<div id="{P}-shade"></div>')
 
-    # ── text layer
+    # ── text layer (timeline scenes: the ruler fills the screen and carries its own labels — no text on top)
+    if f.get("timeline") and use_video:
+        return css, "\n      ".join(body), "".join(root_extra), js
     if BRAND.get("handle"):
         mark = ""
         if (proj_dir / "public" / "img" / "brand-mark.png").exists():
@@ -192,7 +194,9 @@ CAPTION_SKIN = r"""<!-- Cinema caption skin — big karaoke captions in Instagra
 <script>
   var GROUPS = [];
   var DURATION = 0;
+  var HIDE_FRAMES = __HIDE__;
   (function () {
+    GROUPS = GROUPS.filter(function (g) { return HIDE_FRAMES.indexOf(Number(g.frame)) < 0; });
     var stage = document.getElementById("caption-stage");
     GROUPS.forEach(function (group, g) {
       var groupEl = document.createElement("div"); groupEl.className = "caption-group"; groupEl.id = "caption-group-" + g;
@@ -239,5 +243,7 @@ CAPTION_SKIN = r"""<!-- Cinema caption skin — big karaoke captions in Instagra
 """
 
 
-def caption_skin(accent):
-    return CAPTION_SKIN.replace("__ACCENT__", vivid(BRAND.get("accent") or accent or "#FFD400"))
+def caption_skin(accent, hide_frames=()):
+    """hide_frames: frame numbers with no karaoke captions (timeline scenes — the ruler needs the whole screen)."""
+    return (CAPTION_SKIN.replace("__ACCENT__", vivid(BRAND.get("accent") or accent or "#FFD400"))
+            .replace("__HIDE__", json.dumps(sorted(int(n) for n in hide_frames))))
