@@ -4,6 +4,8 @@
   .venv/bin/python scripts/factory.py stop             # pause everything (current heavy step is killed + requeued)
   .venv/bin/python scripts/factory.py resume           # unpause and start the worker if needed
   .venv/bin/python scripts/factory.py validate FILE    # check a brain-written spec; good → queue/proposed, bad → queue/rejected
+  .venv/bin/python scripts/factory.py chatgpt-prompt [N]   # prompt to paste into ChatGPT for N ideas (no Copilot needed)
+  .venv/bin/python scripts/factory.py import FILE      # add ChatGPT's answer (FILE or - for stdin) → ideas awaiting approval
   .venv/bin/python scripts/factory.py proposals        # ideas waiting for your approval (full details: show SLUG)
   .venv/bin/python scripts/factory.py show SLUG        # one idea, every detail
   .venv/bin/python scripts/factory.py approve SLUG… | all      # approved ideas go to production (queue/ready)
@@ -434,27 +436,37 @@ def known_titles():
     return out
 
 
-def cmd_validate(path):
-    p = pathlib.Path(path)
+def validate_file(p):
+    """Validate an inbox file and move it to proposed/ (→ (True, [])) or rejected/ (→ (False, errors))."""
+    p = pathlib.Path(p)
     try:
         spec = json.loads(p.read_text())
     except Exception as e:
-        print(f"✗ not valid JSON: {e}")
-        return 1
-    errs = validate_spec(spec)
+        return False, [f"not valid JSON: {e}"]
+    try:
+        errs = validate_spec(spec)
+    except Exception as e:
+        errs = [f"spec has a wrong value type ({type(e).__name__}: {e})"]
     if errs:
         dst = Q / "rejected" / p.name
         shutil.move(str(p), dst)
         (dst.with_suffix(".errors.txt")).write_text("\n".join(errs) + "\n")
-        print("✗ rejected:\n- " + "\n- ".join(errs))
-        return 1
+        return False, errs
     shutil.move(str(p), Q / "proposed" / f"{spec['slug']}.json")
     for leftover in [Q / "revise" / f"{spec['slug']}.json", Q / "revise" / f"{spec['slug']}.note.txt",
                      Q / "rejected" / f"{spec['slug']}.json", Q / "rejected" / f"{spec['slug']}.errors.txt"]:
         leftover.unlink(missing_ok=True)
     log(f"💡 proposed {spec['slug']} [{spec['genre']}] — waiting for approval")
-    print(f"✓ proposed {spec['slug']} (waiting for the user's approval)")
-    return 0
+    return True, []
+
+
+def cmd_validate(path):
+    ok, errs = validate_file(path)
+    if ok:
+        print(f"✓ proposed {pathlib.Path(path).stem} (waiting for the user's approval)")
+        return 0
+    print("✗ rejected:\n- " + "\n- ".join(errs))
+    return 1
 
 
 # ─────────────────────────── approval ───────────────────────────
@@ -2416,6 +2428,10 @@ def make_carousel(slug):
 
 
 def next_genres(n):
+    print(json.dumps(genre_order(n), indent=1))
+
+
+def genre_order(n):
     """Genres in the order the brand needs them: the pillar furthest below its target share (brand.json) first,
     then the least-recently-used genre inside it."""
     brand = json.loads((F / "brain" / "brand.json").read_text()) if (F / "brain" / "brand.json").exists() else {}
@@ -2432,7 +2448,192 @@ def next_genres(n):
     deficit = {pl: targets.get(pl, 0.1) - counts.get(pl, 0) / total for pl in set(g.get("pillar", "wildcard") for g in GENRES)}
     used = {h.get("genre"): k for k, h in enumerate(recent)}
     order = sorted(GENRES, key=lambda g: (-deficit.get(g.get("pillar", "wildcard"), 0), used.get(g["id"], -1)))
-    print(json.dumps([dict(g, pillar_deficit=round(deficit.get(g.get("pillar", "wildcard"), 0), 2)) for g in order[:n]], indent=1))
+    return [dict(g, pillar_deficit=round(deficit.get(g.get("pillar", "wildcard"), 0), 2)) for g in order[:n]]
+
+
+# ─────────────────── ideas from ChatGPT (or any chatbot) — works without Copilot ───────────────────
+GPT_PROMPT = F / "state" / "chatgpt-prompt.txt"
+GPT_REPORT = F / "state" / "chatgpt-import.txt"
+_INTERNAL = {"image_credits", "episode", "origin"}
+
+
+def _brain_section(prefix, stop_at=None):
+    txt = (F / "brain" / "BRAIN.md").read_text()
+    m = re.search(rf"^## {re.escape(prefix)}.*?(?=^## |\Z)", txt, re.S | re.M)
+    out = m.group(0).strip() if m else ""
+    return out.split(stop_at)[0].strip() if stop_at and stop_at in out else out
+
+
+def _example_spec():
+    """The newest finished footage-reel spec that has every field the validator wants (a real, current example)."""
+    cands = [p for d in ["done", "ready", "proposed"]
+             for p in sorted((Q / d).glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)]
+    for p in cands:
+        try:
+            s = json.loads(p.read_text())
+        except Exception:
+            continue
+        if s.get("keywords") and s.get("share_line") and not s.get("world") and s.get("genre") != "mythology" \
+                and not any(k.startswith("_") for k in s):
+            return {k: v for k, v in s.items() if k not in _INTERNAL}
+    return json.loads((F / "brain" / "example-spec.json").read_text())
+
+
+def chatgpt_prompt(n=10):
+    """A self-contained prompt: paste into ChatGPT, paste its answer back with `factory.py import` or the dashboard."""
+    n = max(1, min(int(n), 15))
+    order = genre_order(60)
+    gl = "\n".join(f"- {g['id']}: {g.get('name', '')} — e.g. {g.get('examples', '')}" for g in order)
+    titles = [t["title"] for t in known_titles()][-200:]
+    declined = []
+    if FEEDBACK.exists():
+        for l in FEEDBACK.read_text().splitlines()[-200:]:
+            try:
+                r = json.loads(l)
+            except Exception:
+                continue
+            if r.get("action") == "declined" and r.get("note"):
+                declined.append(f"- {r.get('title', r['slug'])}: {r['note']}")
+    revs = []
+    for p in sorted((Q / "revise").glob("*.json")):
+        note = (Q / "revise" / f"{p.stem}.note.txt")
+        revs.append(f"Owner's change request: {note.read_text().strip() if note.exists() else '(none)'}\n"
+                    f"Current spec (keep the same slug):\n{p.read_text().strip()}")
+    sections = [_brain_section("1. Showrunner"), _brain_section("2. Researcher"), _brain_section("3. Writer")]
+    if any(g["id"] == "mythology" for g in order):
+        sections.append(_brain_section("3a. Mythology"))
+    sections.append(_brain_section("4. QA editor", stop_at="Then:"))
+    playbook = "\n\n".join(s for s in sections if s)
+    parts = [f"""You are the idea writer for "what.the.f.ai", a faceless Instagram Reels page of mind-blowing, TRUE fact videos
+(25–40 seconds, real photos/footage + AI images, a narrator voice, on-screen text). A local program turns each idea you write
+into a finished video automatically, so every idea must be a complete, valid JSON "spec" that follows the rules below exactly.
+
+YOUR TASK
+1. Use web search. Pick {n} fresh, different topics (spread them over the genres at the TOP of the genre list).
+2. Verify every fact with at least 2 reputable sources (university, government, museum, encyclopedia, journal, serious
+   science journalism) and put their real, working URLs in "sources". Never invent a URL, a number or a quote.
+3. Write one spec per topic following the PLAYBOOK, the HARD LIMITS and the EXAMPLE.
+4. Check every spec against the HARD LIMITS (count words!) before you answer.
+
+ANSWER FORMAT — very important
+Reply with ONE ```json code block that contains a JSON array of {n} spec objects, and nothing else
+(no explanations before or after). Plain JSON: double quotes, no comments, no trailing commas.
+
+HARD LIMITS (the program rejects a spec that breaks any of them)
+- slug: lowercase-kebab-case, unique, describes the topic. title: short and hooky.
+- genre: exactly one id from the GENRE LIST. format: one of {sorted(FORMATS)}.
+- pitch: 10–70 words (why people will stop scrolling and share it). theme: one of {sorted(THEMES)}.
+- accent: "#RRGGBB" colour. voice: "am_michael". speed: 0.95. kicker: 1–3 words in CAPS (e.g. "NATURE FACTS").
+- music: a short mood prompt for an AI composer. music_file: one of {sorted(p.stem for p in MUSIC.glob('*.mp3'))}.
+- scenes: 6–10 objects; scene 0 is the hook. Total of all "vo" + cta "vo" = 55–110 words.
+  - text: 1–6 words shown on screen (Title Case). hi: ONE word that appears in text.
+  - vo: 3–18 words the narrator says (spell numbers as words when natural).
+  - img: an AI image prompt of at most 25 words that MUST end with "no text"; one clear subject; no diagrams, maps,
+    charts, labels, split screens, logos, brands or real people's faces.
+  - stock: optional 1–8 word stock-PHOTO search for real things (e.g. "greenland shark swimming").
+  - broll: optional 1–6 word stock-FOOTAGE search, subject noun first (e.g. "flamingo walking in water").
+  - layout: optional, one of hook, photo, video, trio, countdown, answer, letter. 1–3 scenes MUST have "layout": "video"
+    (each with img + broll + "motion"). At most 4 scenes may have "motion" (subtle movement of what is in the image).
+  - cite: optional short source tag shown on screen, 3–52 characters (e.g. "NASA · 2023").
+  - At most ONE of map / chart / scale / timeline per scene, exactly as described in the PLAYBOOK; such scenes need layout
+    hook/photo/video (or none). Chart bar labels ≤ 28 characters.
+- cta (recommended): {{"text": "≤6 words", "vo": "a question that invites comments", "img": 0}}.
+- caption: first line ≤ 125 characters, contains one of the keywords word-for-word, no hashtags.
+- keywords: 3–6 Instagram search words (subject name first). share_line: 3–14 words, "Send this to …".
+- hashtags: 3–5, without "#". sources: at least 2 http(s) URLs. alt_text: 1–2 plain sentences.
+- Do NOT make animated/cartoon reels (no "world", "why_animated" or "props" fields), no "press_media", no "robot".
+- Never reuse a topic from the ALREADY MADE list, even with a different title.
+
+GENRE LIST (id: description) — the ones at the top are needed most right now
+{gl}
+
+ALREADY MADE OR WAITING (do not repeat these topics)
+""" + "\n".join(f"- {t}" for t in titles)]
+    if declined:
+        parts.append("\nTHE OWNER DECLINED THESE IDEAS — learn from the reasons, avoid similar ones\n" + "\n".join(declined[-25:]))
+    if revs:
+        parts.append("\nALSO REWRITE THESE IDEAS the owner asked to change (include the rewritten specs in your array, "
+                     "same slug):\n\n" + "\n\n".join(revs))
+    parts.append("\nPLAYBOOK (written for our in-house AI — ignore shell commands and file paths in it, you cannot run them; "
+                 "the lists you need are above)\n\n" + playbook)
+    parts.append("\nEXAMPLE OF ONE VALID SPEC (a different topic — copy the structure, not the content)\n```json\n"
+                 + json.dumps(_example_spec(), indent=1, ensure_ascii=False) + "\n```")
+    parts.append(f"\nNow research and write {n} new specs. Remember: answer with only ONE ```json code block containing the array.")
+    text = "\n".join(parts)
+    GPT_PROMPT.write_text(text)
+    return text
+
+
+def _json_chunks(text):
+    """Every JSON value in a chatbot answer: code blocks first, else the outermost [...] / {...}."""
+    blocks = re.findall(r"```(?:json|JSON)?\s*(.*?)```", text, re.S) or [text]
+    out = []
+    for b in blocks:
+        b = b.strip().replace("\u201c", '"').replace("\u201d", '"')
+        try:
+            out.append(json.loads(b))
+            continue
+        except Exception:
+            pass
+        dec = json.JSONDecoder()
+        i = 0
+        while i < len(b):
+            j = min([k for k in (b.find("[", i), b.find("{", i)) if k >= 0], default=-1)
+            if j < 0:
+                break
+            try:
+                val, end = dec.raw_decode(b, j)
+                out.append(val)
+                i = end
+            except Exception:
+                i = j + 1
+    return out
+
+
+def import_ideas(text):
+    """Add specs pasted from ChatGPT: each goes through the normal validator (→ proposed/ or rejected/).
+    Returns (results, report) — results = [{slug, title, ok, errors}]."""
+    specs = []
+    for v in _json_chunks(text or ""):
+        if isinstance(v, dict) and isinstance(v.get("ideas") or v.get("specs"), list):
+            v = v.get("ideas") or v.get("specs")
+        specs += [s for s in (v if isinstance(v, list) else [v]) if isinstance(s, dict)]
+    results = []
+    if not specs:
+        report = ("✗ No ideas found in what you pasted. Paste ChatGPT's whole answer — it must contain a ```json block "
+                  "with an array of ideas.")
+        GPT_REPORT.write_text(report + "\n")
+        return results, report
+    (Q / "inbox").mkdir(parents=True, exist_ok=True)
+    for s in specs:
+        slug = str(s.get("slug") or "").strip().lower()
+        if not slug and s.get("title"):
+            slug = re.sub(r"[^a-z0-9]+", "-", str(s["title"]).lower()).strip("-")[:60]
+        slug = slug or f"chatgpt-idea-{int(time.time())}"
+        s["slug"] = slug
+        s.setdefault("voice", "am_michael")
+        s["origin"] = "chatgpt"
+        if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", slug):
+            results.append(dict(slug=slug, title=s.get("title", ""), ok=False, errors=["slug must be kebab-case"]))
+            continue
+        p = Q / "inbox" / f"{slug}.json"
+        p.write_text(json.dumps(s, indent=1, ensure_ascii=False))
+        ok, errs = validate_file(p)
+        results.append(dict(slug=slug, title=s.get("title", ""), ok=ok, errors=errs))
+    good = [r for r in results if r["ok"]]
+    bad = [r for r in results if not r["ok"]]
+    lines = [f"{len(good)} of {len(results)} idea(s) added to Ideas awaiting approval."]
+    lines += [f"✓ {r['title'] or r['slug']}" for r in good]
+    if bad:
+        lines += ["", "Rejected — copy everything below and paste it back into ChatGPT:", "",
+                  "Some specs broke the rules. Fix ONLY these (for 'topic too close' or 'slug already used' pick a "
+                  "completely different topic) and reply again with one ```json code block containing the corrected array:"]
+        for r in bad:
+            lines.append(f"- {r['slug']}: " + "; ".join(r["errors"]))
+    report = "\n".join(lines)
+    GPT_REPORT.write_text(report + "\n")
+    log(f"🤖 ChatGPT import: {len(good)} proposed, {len(bad)} rejected")
+    return results, report
 
 
 if __name__ == "__main__":
@@ -2454,6 +2655,14 @@ if __name__ == "__main__":
         sys.exit(cmd_validate(a[1]))
     elif c == "next-genres":
         next_genres(int(a[1]) if len(a) > 1 else 2)
+    elif c == "chatgpt-prompt":
+        chatgpt_prompt(int(a[1]) if len(a) > 1 and a[1].isdigit() else 10)
+        print(GPT_PROMPT.read_text())
+        print(f"\n(saved to {GPT_PROMPT.relative_to(ROOT)} — paste it into ChatGPT, then: factory.py import <answer-file>)",
+              file=sys.stderr)
+    elif c == "import":
+        src = a[1] if len(a) > 1 else "-"
+        print(import_ideas(sys.stdin.read() if src == "-" else pathlib.Path(src).read_text())[1])
     elif c == "history":
         for h in history()[-int(a[1] if len(a) > 1 else 40):]:
             print(f"{h['date']}  [{h['genre']}]  {h['title']}")

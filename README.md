@@ -4,8 +4,9 @@ A free, fully local machine that **researches, writes, illustrates, voices and r
 [@what.the.f.ai](https://instagram.com/what.the.f.ai) — weird animals, space and history facts, 30–40 seconds each.
 
 - **You only do 3 things:** approve ideas, (optionally) glance at images, post the finished reels.
-- **Costs nothing** beyond your GitHub Copilot subscription. Everything else runs on your Mac.
-- **Brain:** a scheduled GitHub Copilot agent researches topics on the web and writes fact-checked scripts.
+- **Costs nothing.** Everything runs on your Mac. Ideas come from a scheduled GitHub Copilot agent **or** from
+  ChatGPT (free account works) — see [Ideas from ChatGPT](#-ideas-from-chatgpt-no-copilot-needed).
+- **Brain:** an AI researches topics on the web and writes fact-checked scripts (you approve every idea).
 - **Factory:** your Mac finds real photos + stock footage, makes AI images/clips when needed, judges every
   visual with a local vision AI, records the voiceover and renders a branded 1080×1920 reel.
 
@@ -17,14 +18,69 @@ A free, fully local machine that **researches, writes, illustrates, voices and r
 |---|---|
 | Computer | Mac with **Apple Silicon** (M1–M5), **16 GB RAM** recommended |
 | Disk | **~50 GB free** (or ~22 GB without the AI video model) |
-| Accounts | GitHub (with Copilot), VS Code with the GitHub Copilot extension |
+| Accounts | GitHub (Copilot optional — [ChatGPT can write the ideas](#-ideas-from-chatgpt-no-copilot-needed)), VS Code + Copilot extension only if you use Copilot |
 | Free keys | Pixabay API key (2 min, strongly recommended) · Instagram token (optional, for analytics) |
 | Time | ~10 min of clicks + 30–90 min of downloads (runs by itself) |
 
 ---
 
-## 🚀 Install on a new Mac (copy–paste, one step at a time)
+## 👶 Easiest install — no Terminal skills needed
 
+1. On GitHub (logged in — the repo is private) open this repo → green **Code** button → **Download ZIP**. Double-click the ZIP in *Downloads* to
+   unpack it, and move the folder somewhere permanent (e.g. your *Documents* folder).
+2. Open the folder and **double-click `Install.command`**.
+   - If macOS says it *"cannot be opened because it is from an unidentified developer"*: **right-click** it →
+     **Open** → **Open**. (Only needed once per file.)
+   - A black Terminal window opens and guides you: it may ask for your **Mac password** (typing shows nothing —
+     that's normal), a **Hugging Face token** (press Enter to skip) and a **Pixabay key** (press Enter to skip;
+     see [Free keys](#-free-keys) for both). Then it downloads everything by itself — 30–90 minutes.
+   - If it stops with a red error line, fix that one thing and double-click `Install.command` again; it carries
+     on where it stopped.
+3. When it says **✓ Installed and running**, the dashboard opens in your browser: **http://127.0.0.1:8765**
+   (bookmark it).
+4. Get your first ideas: Dashboard → **💡 Ideas** → **🤖 Get ideas from ChatGPT** (steps below).
+
+Afterwards: **`Start Factory.command`** starts it again (e.g. after a restart) and opens the dashboard,
+**`Stop Factory.command`** pauses it. Everything else happens in the dashboard.
+
+---
+
+## 🤖 Ideas from ChatGPT (no Copilot needed)
+
+The factory only makes videos from ideas you approved. ChatGPT can write those ideas for you:
+
+1. Dashboard → **💡 Ideas** → open **🤖 Get ideas from ChatGPT** → choose how many (5 / 10 / 15) →
+   **📋 Copy prompt for ChatGPT**. The prompt is long on purpose: it contains every rule the factory checks,
+   the genres it needs most right now, the music it has, a real example, and every topic already made (so
+   nothing repeats). It's rebuilt fresh each time you click.
+2. Open **https://chatgpt.com**, start a **new chat**, turn on **Search** (🌐) — or pick a thinking/reasoning
+   model — so it checks facts and finds real source links. Paste (⌘V) and send.
+3. Wait until it finishes (a few minutes), then click ChatGPT's **copy button** under its answer.
+4. Back in the dashboard, paste the whole answer into the big box → **➕ Add these ideas**.
+5. Every idea is checked automatically. Good ones appear under **Ideas awaiting approval** — approve, change or
+   decline them as usual. If some were rejected, the panel shows why and a **📋 Copy the fix-up message**
+   button: paste that into the **same** ChatGPT chat, then paste its new answer into the box again.
+
+Tips: you don't need to understand the answer — it's JSON (computer text) on purpose. If ChatGPT stops halfway,
+type `continue` and paste both parts together. Other chatbots (Claude, Gemini) work the same way.
+Terminal alternative: `.venv/bin/python scripts/factory.py chatgpt-prompt 10` prints the prompt (also saved in
+`factory/state/chatgpt-prompt.txt`); save the answer to a file and run `.venv/bin/python scripts/factory.py import answer.txt`.
+
+### What works with / without a Copilot subscription
+
+| Part | Without Copilot | With Copilot |
+|---|---|---|
+| Making reels (images, footage, voice, music, render, quality checks) | ✅ | ✅ |
+| Dashboard, approvals, image review, 📤 Post to Instagram, analytics | ✅ | ✅ |
+| New ideas | ✅ via ChatGPT (above) | ✅ automatic, hourly (Brain automation) |
+| "✏️ Change" on an idea | ✅ the next ChatGPT prompt includes your change requests — paste its answer back | ✅ automatic |
+| Daily strategy from analytics (Strategist), chat commands like "status" | — | ✅ |
+
+---
+
+## 🚀 Install on a new Mac with Terminal (copy–paste, one step at a time)
+
+Prefer the [double-click install](#-easiest-install--no-terminal-skills-needed) above. This is the same thing by hand.
 Open the **Terminal** app and paste each block.
 
 **1. Install Homebrew** (skip if `brew --version` already works):
@@ -59,7 +115,8 @@ cd ~/what.the.f.ai
 ```
 Open the dashboard: **http://127.0.0.1:8765**
 
-**6. Turn on the brain** (the agents that write ideas):
+**6. Turn on the brain** (the agents that write ideas) — **no Copilot?** use
+[Ideas from ChatGPT](#-ideas-from-chatgpt-no-copilot-needed) instead and skip this step.
 Open the `~/what.the.f.ai` folder in **VS Code**, open **Copilot Chat** and type:
 > set up the automations
 
@@ -120,13 +177,14 @@ Lets the Strategist learn from real watch-time. The account must be a **Creator/
 |---|---|
 | See what's happening | Dashboard **http://127.0.0.1:8765** → *Overview* (live progress of the reel being made) |
 | Approve new ideas | Dashboard → *Ideas* → ✅ Approve / ✏️ Change / 🚫 Decline |
+| Get new ideas without Copilot | Dashboard → *Ideas* → **🤖 Get ideas from ChatGPT** ([how](#-ideas-from-chatgpt-no-copilot-needed)) |
 | Check images (only when asked) | Dashboard → *Review* — pick another image, regenerate, or approve |
 | Post a reel | Dashboard → *Library* → **Copy caption** → upload the `.mp4` + `.cover.jpg` from `output/factory/<date>/` to Instagram, paste the caption, then **Copy pinned** and pin it as the first comment |
 | Post a reel to Instagram | Ready to post → **📤 Post to Instagram** (confirm) → posts with caption, hashtags, cover and the pinned-comment text as first comment in ~1 min; the card then links to the post. Pin the comment and add the AI label in the app. Hidden for reels already on Instagram |
 | Make / post a carousel | Ready to post → **🎠 Make carousel** (best for ⭐ top performers) → download slides + **Copy carousel caption**, or ask Copilot "post the carousel for <reel>" (it publishes via the API after a dry run) |
 | Choose topics | 🎯 **Genres** — see reels made + analytics per genre, switch genres ON/OFF, approve new genre ideas |
 | Is anything broken? | Dashboard → *Health* (alerts, timings, sources, errors) or `.venv/bin/python scripts/factory.py health` |
-| Pause / resume everything | Type **stop** or **resume** in Copilot Chat (or the Pause button on the dashboard) |
+| Pause / resume everything | Double-click **Stop Factory.command** / **Start Factory.command**, the Pause button on the dashboard, or type **stop** / **resume** in Copilot Chat |
 | Status in chat | Type **status** in Copilot Chat |
 | Delete a reel | 🗑 in the Library (or delete the `.mp4`) — its working files are cleaned up automatically |
 
@@ -188,6 +246,8 @@ Copilot Strategist (daily) reads Instagram analytics → steers the next ideas
 .venv/bin/python scripts/factory.py dashboard     # (re)start only the dashboard
 .venv/bin/python scripts/factory.py proposals     # list ideas waiting for you
 .venv/bin/python scripts/factory.py approve all   # approve every waiting idea
+.venv/bin/python scripts/factory.py chatgpt-prompt 10  # prompt for ChatGPT (10 ideas) → factory/state/chatgpt-prompt.txt
+.venv/bin/python scripts/factory.py import answer.txt  # add ChatGPT's answer (checked → ideas awaiting approval)
 .venv/bin/python scripts/insights.py report       # Instagram performance table + live vs animated comparison
 .venv/bin/python scripts/factory.py health        # monitoring: outcomes, timings, sources, errors, alerts
 ```
@@ -210,7 +270,9 @@ factory/state/coverr.key      output/            (finished reels, optional)
 
 | Problem | Fix |
 |---|---|
-| Anything looks wrong | `./setup.sh --check` — then re-run `./setup.sh` (it only installs what's missing) |
+| Anything looks wrong | `./setup.sh --check` — then re-run `./setup.sh` or double-click `Install.command` (it only installs what's missing) |
+| "Install.command can't be opened" | Right-click it → **Open** → **Open** (macOS asks once for downloaded files) |
+| ChatGPT ideas all rejected | Use the **📋 Copy the fix-up message** button and paste it into the same ChatGPT chat; make sure Search is on so sources are real |
 | Dashboard won't open | `.venv/bin/python scripts/factory.py dashboard` |
 | Nothing is being made | Is it paused? `factory.py status`. Are ideas approved? Dashboard → Ideas |
 | "Art Director" missing | Open the **Ollama** app (or `brew services start ollama`) |

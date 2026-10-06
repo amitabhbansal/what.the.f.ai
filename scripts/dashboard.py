@@ -97,6 +97,7 @@ const $ = (q, root=document) => root.querySelector(q);
 const $$ = (q, root=document) => [...root.querySelectorAll(q)];
 function toast(msg, ok=true){const w=$('#toasts'); const d=document.createElement('div'); d.className='toast '+(ok?'ok':'bad'); d.setAttribute('role','status'); d.textContent=(ok?'✅ ':'⚠️ ')+(msg || (ok?'Done':'Something went wrong')); w.appendChild(d); setTimeout(()=>d.classList.add('out'),5200); setTimeout(()=>d.remove(),5600)}
 function playingWithin(el){return !!el && $$('video,audio',el).some(v=>!v.paused && !v.ended)}
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-gpt-copy]'); if(!b) return; const n=($('#gpt-n')?.value)||'10'; const url='/api/chatgpt-prompt?n='+encodeURIComponent(n); try{if(window.ClipboardItem&&navigator.clipboard?.write){await navigator.clipboard.write([new ClipboardItem({'text/plain':fetch(url,{cache:'no-store'}).then(r=>r.blob())})])}else{const t=await (await fetch(url,{cache:'no-store'})).text(); await navigator.clipboard.writeText(t)} toast('Prompt copied — now paste it into ChatGPT')}catch(err){toast('Could not copy automatically — opening the prompt; select all and copy it',false); window.open(url,'_blank')}});
 function editingWithin(el){return !!el && (el.contains(document.activeElement) && /^(TEXTAREA|INPUT|SELECT)$/.test(document.activeElement.tagName))}
 function patch(id, html, sig, force=false){const el=document.getElementById(id); if(!el) return; if(!force && S.sigs[id]===sig) return; if(!force && (playingWithin(el) || editingWithin(el) || el.dataset.busy==='1')) return; el.innerHTML=html; el.classList.remove('loading'); S.sigs[id]=sig; hydrateTabs(); applyLogFilter(); maybeScrollReview();}
 function hydrateTabs(){S.activeTab=normTab(S.activeTab); $$('.nav button').forEach(b=>{const on=normTab(b.dataset.tab)===S.activeTab; b.classList.toggle('active',on);}); $$('.view').forEach(v=>v.classList.toggle('active', v.id==='tab-'+S.activeTab));}
@@ -486,13 +487,38 @@ def idea_card(spec, revising_note=None):
     </div>"""
 
 
+def chatgpt_panel(has_ideas):
+    report = fx.GPT_REPORT.read_text().strip() if fx.GPT_REPORT.exists() else ""
+    fix = report.split("paste it back into ChatGPT:", 1)[1].strip() if "paste it back into ChatGPT:" in report else ""
+    rep = ""
+    if report:
+        rep = f'<div class="surface" style="margin-top:12px"><b>Last import</b><pre style="white-space:pre-wrap;margin:8px 0 0;font:12px/1.5 ui-monospace,monospace">{E(report)}</pre>'
+        if fix:
+            rep += f'<button type="button" class="mid" style="margin-top:10px" data-copy="{E(fix, quote=True)}" data-copy-label="Copied — paste it into the same ChatGPT chat">📋 Copy the fix-up message for ChatGPT</button>'
+        rep += '</div>'
+    opts = "".join(f'<option value="{k}"{" selected" if k == 10 else ""}>{k} ideas</option>' for k in (5, 10, 15))
+    return (f'<details class="card" style="margin-bottom:16px"{"" if has_ideas and not report else " open"}><summary style="cursor:pointer;font-weight:900;font-size:17px">'
+            '🤖 Get ideas from ChatGPT <span class="tiny muted" style="font-weight:600">— no Copilot needed</span></summary>'
+            '<ol style="margin:12px 0;padding-left:20px;line-height:1.7">'
+            '<li>Click <b>Copy prompt</b> (it already knows our rules, genres and every topic we have made).</li>'
+            '<li>Open <a href="https://chatgpt.com" target="_blank" rel="noopener">chatgpt.com</a>, start a new chat (turn on <b>Search</b> or use a thinking model so it checks facts), paste, send.</li>'
+            '<li>When it finishes, click ChatGPT\'s copy button under its answer and paste the whole answer in the box below → <b>Add these ideas</b>.</li>'
+            '<li>Good ideas appear below for your approval. If some are rejected, copy the fix-up message back into the same ChatGPT chat and paste its new answer here again.</li></ol>'
+            f'<div class="actions" style="align-items:center"><select id="gpt-n" class="q" style="font:inherit;color:var(--text);background:#0a0d13;border:1px solid var(--line2);border-radius:12px;padding:9px">{opts}</select>'
+            '<button type="button" class="ok" data-gpt-copy>📋 Copy prompt for ChatGPT</button>'
+            '<a class="btn ghost" href="/api/chatgpt-prompt?n=10" target="_blank" rel="noopener">Open prompt as text</a></div>'
+            f'<form method="post" action="/import-ideas" style="margin-top:12px"><input type="hidden" name="t" value="{TOKEN}">'
+            '<textarea name="text" required placeholder="Paste ChatGPT\'s whole answer here (the ```json block with the ideas)…" style="width:100%;min-height:140px;font:12px/1.5 ui-monospace,monospace"></textarea>'
+            '<div class="actions"><button class="ok">➕ Add these ideas</button></div></form>' + rep + '</details>')
+
+
 def render_ideas():
     proposed = queue_specs("proposed")
     revised = []
     for p in queue_paths("revise"):
         note = fx.Q / "revise" / f"{p.stem}.note.txt"
         revised.append(idea_card(load_spec_path(p), note.read_text().strip() if note.exists() else ""))
-    top = '<div class="section-head"><div><h2>Ideas awaiting approval</h2><p>Approve the ones worth producing; ask for changes in plain English.</p></div>'
+    top = chatgpt_panel(bool(proposed)) + '<div class="section-head"><div><h2>Ideas awaiting approval</h2><p>Approve the ones worth producing; ask for changes in plain English.</p></div>'
     top += (form("approve", "all", f"✅ Approve all {len(proposed)}", "ok") if len(proposed) > 1 else "") + '</div>'
     body = "".join(idea_card(s) for s in proposed) if proposed else '<div class="empty">No ideas waiting. The brain will propose more on its next run.</div>'
     if revised:
@@ -1228,7 +1254,7 @@ def api_state():
         "hero": {"html": render_hero(), "sig": signature([fx._read_json(fx.PROG, {}), [p.name for st in ("producing", "finishing", "review") for p in queue_paths(st)], event_tail(None, 8), now_ts() // 2])},
         "lanes-section": {"html": render_lanes(), "sig": signature([fx._read_json(fx.PROG, {}), counts, [p.name for st in ("producing", "finishing") for p in queue_paths(st)]])},
         "queue-board": {"html": render_queue(), "sig": file_sig([p for st in ["ready", "producing", "finishing"] for p in queue_paths(st)])},
-        "ideas-section": {"html": render_ideas(), "sig": file_sig([p for st in ["proposed", "revise"] for p in queue_paths(st)] + list((fx.Q / "revise").glob("*.note.txt")))},
+        "ideas-section": {"html": render_ideas(), "sig": file_sig([p for st in ["proposed", "revise"] for p in queue_paths(st)] + list((fx.Q / "revise").glob("*.note.txt")) + [fx.GPT_REPORT])},
         "review-section": {"html": render_review() if queue_paths("review") else "", "sig": signature([[(p.name, p.stat().st_mtime) for p in queue_paths("review")], fx.settings().get("image_review")])},
         "library-section": {"html": render_library(), "sig": file_sig(list(fx.OUT.glob("*/*.mp4")) + list(fx.OUT.glob("*/*.txt")) + list(fx.OUT.glob("*/*.jpg")) + list(fx.OUT.glob("*/*.carousel.txt")) + list(fx.OUT.glob("*/*.carousel/*.jpg")) + list((fx.Q / "done").glob("*.json")) + [fx.ST / "insights.json"])},
         "analytics-section": {"html": render_analytics(), "sig": file_sig([fx.ST / "insights.json", fx.ST / "instagram.json"])},
@@ -1331,6 +1357,9 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, page().encode())
         if path in ("/api/state", "/state"):
             return self._send(200, json.dumps(api_state()).encode(), "application/json")
+        if path == "/api/chatgpt-prompt":
+            n = (urllib.parse.parse_qs(parsed.query).get("n") or ["10"])[0]
+            return self._send(200, fx.chatgpt_prompt(int(n) if n.isdigit() else 10).encode(), "text/plain; charset=utf-8")
         if path == "/frag/scene":
             qs = urllib.parse.parse_qs(parsed.query)
             slug, idx = (qs.get("slug") or [""])[0], (qs.get("idx") or [""])[0]
@@ -1389,7 +1418,7 @@ class H(BaseHTTPRequestHandler):
         if not self._host_ok():
             return self._send(403, b"forbidden")
         n = int(self.headers.get("Content-Length", 0) or 0)
-        data = urllib.parse.parse_qs(self.rfile.read(min(n, 20000)).decode())
+        data = urllib.parse.parse_qs(self.rfile.read(min(n, 2_000_000 if self.path.strip("/") == "import-ideas" else 20000)).decode())
         g = lambda k: (data.get(k) or [""])[0]
         if g("t") != TOKEN:
             if self.headers.get("X-Fetch") == "1":
@@ -1458,6 +1487,12 @@ class H(BaseHTTPRequestHandler):
                 ok, msg = retry_failed(slug)
             elif action == "dismiss-failed":
                 ok, msg = dismiss_failed(slug)
+            elif action == "import-ideas":
+                res, _ = fx.import_ideas(g("text"))
+                good = sum(1 for r in res if r["ok"])
+                ok = good > 0
+                msg = (f"Added {good} idea(s)" + (f", {len(res) - good} rejected — see the fix-up message" if len(res) > good else "")
+                       if res else "No ideas found — paste ChatGPT's whole answer")
             elif action == "roadmap-vote":
                 ok, msg = save_roadmap_vote(g("id"), g("vote"), note)
             else:

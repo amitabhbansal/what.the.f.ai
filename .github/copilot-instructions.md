@@ -45,6 +45,10 @@ if it isn't running) or in chat:
 - "change X: …" → `.venv/bin/python scripts/factory.py revise <slug> "<what to change>"` (the brain rewrites it next run;
   if the factory is running you may trigger the automation once so it happens now)
 - Never approve on the user's behalf.
+- Ideas without Copilot: dashboard → Ideas → "🤖 Get ideas from ChatGPT" (copy prompt → ChatGPT → paste answer → Add),
+  or `factory.py chatgpt-prompt [N]` / `factory.py import <file|->`. The prompt (`factory.chatgpt_prompt`) is built
+  live from BRAIN.md §1–4, the enabled genres, music, history and pending change requests — keep BRAIN.md current and
+  it stays current. Imports go through the normal validator (rejections come with a fix-up message for ChatGPT).
 
 ## Images need the user's approval too
 
