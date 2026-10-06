@@ -184,6 +184,7 @@ Copilot Strategist (daily) reads Instagram analytics → steers the next ideas
 .venv/bin/python scripts/factory.py status        # what's going on
 .venv/bin/python scripts/factory.py stop          # pause (current step resumes later)
 .venv/bin/python scripts/factory.py resume        # start worker + dashboard
+.venv/bin/python scripts/factory.py install-watchdog  # auto-restart worker/dashboard/Ollama after crash or reboot
 .venv/bin/python scripts/factory.py dashboard     # (re)start only the dashboard
 .venv/bin/python scripts/factory.py proposals     # list ideas waiting for you
 .venv/bin/python scripts/factory.py approve all   # approve every waiting idea

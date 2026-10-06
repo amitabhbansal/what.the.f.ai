@@ -188,13 +188,20 @@ def visual_report(slug):
             "providers": providers, "judge_errors": sum(x["judge_errors"] for x in scenes), "per_scene": scenes}
 
 
-def worker_pid():
+def _alive(pidfile, needle):
+    """pid from the file if that process is alive AND is really ours (after a reboot the old pid can belong to an
+    unrelated process, which used to make the factory think its worker was still running)."""
     try:
-        pid = int(PIDF.read_text())
+        pid = int(pidfile.read_text())
         os.kill(pid, 0)
-        return pid
+        cmd = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True, timeout=10).stdout
+        return pid if needle in cmd else None
     except Exception:
         return None
+
+
+def worker_pid():
+    return _alive(PIDF, "factory.py")
 
 
 def history():
@@ -2266,12 +2273,67 @@ def stop():
 
 
 def dash_pid():
+    return _alive(DASH_PIDF, "dashboard.py")
+
+
+def watchdog():
+    """Run every few minutes by launchd (`factory.py install-watchdog`): brings the dashboard, Ollama (Art Director)
+    and the worker back after a crash, reboot or log-in, so the factory keeps producing for days unattended.
+    It never un-pauses: a paused worker just idles (the PAUSED flag is only cleared by Resume)."""
+    fixed = []
+    if not dash_pid():
+        start_dashboard()
+        fixed.append("dashboard")
     try:
-        pid = int(DASH_PIDF.read_text())
-        os.kill(pid, 0)
-        return pid
-    except Exception:
-        return None
+        import agents
+        if not agents.available():
+            subprocess.run(["open", "-ga", "Ollama"], capture_output=True, timeout=30)
+            for _ in range(12):
+                time.sleep(5)
+                if agents.available():
+                    break
+            fixed.append("ollama")
+    except Exception as e:
+        log(f"🐕 watchdog: Ollama check failed: {e}")
+    if not worker_pid():
+        start_worker()
+        fixed.append("worker")
+    if fixed:
+        log(f"🐕 watchdog restarted: {', '.join(fixed)}" + (" (factory is paused — worker idles)" if PAUSED.exists() else ""))
+
+
+LAUNCH_LABEL = "ai.whatthef.factory-watchdog"
+
+
+def install_watchdog():
+    plist = pathlib.Path.home() / "Library" / "LaunchAgents" / f"{LAUNCH_LABEL}.plist"
+    path = ":".join(["/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", str(pathlib.Path.home() / ".local/bin"),
+                     "/usr/bin", "/bin", "/usr/sbin", "/sbin"])
+    plist.write_text(f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>{LAUNCH_LABEL}</string>
+  <key>ProgramArguments</key><array><string>{PY}</string><string>{pathlib.Path(__file__).resolve()}</string><string>watchdog</string></array>
+  <key>WorkingDirectory</key><string>{ROOT}</string>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>{path}</string><key>LANG</key><string>en_US.UTF-8</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>StartInterval</key><integer>300</integer>
+  <key>AbandonProcessGroup</key><true/>
+  <key>StandardOutPath</key><string>{ST / "watchdog.out"}</string>
+  <key>StandardErrorPath</key><string>{ST / "watchdog.out"}</string>
+</dict></plist>
+""")
+    uid = os.getuid()
+    subprocess.run(["launchctl", "bootout", f"gui/{uid}/{LAUNCH_LABEL}"], capture_output=True)
+    r = subprocess.run(["launchctl", "bootstrap", f"gui/{uid}", str(plist)], capture_output=True, text=True)
+    print(f"🐕 watchdog {'installed' if r.returncode == 0 else 'FAILED: ' + r.stderr.strip()} ({plist})")
+
+
+def uninstall_watchdog():
+    plist = pathlib.Path.home() / "Library" / "LaunchAgents" / f"{LAUNCH_LABEL}.plist"
+    subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{LAUNCH_LABEL}"], capture_output=True)
+    plist.unlink(missing_ok=True)
+    print("🐕 watchdog removed")
 
 
 def start_dashboard():
@@ -2379,6 +2441,12 @@ if __name__ == "__main__":
         stop()
     elif c == "resume":
         resume()
+    elif c == "watchdog":
+        watchdog()
+    elif c == "install-watchdog":
+        install_watchdog()
+    elif c == "uninstall-watchdog":
+        uninstall_watchdog()
     elif c == "validate":
         sys.exit(cmd_validate(a[1]))
     elif c == "next-genres":

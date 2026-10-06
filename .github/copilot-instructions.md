@@ -11,6 +11,12 @@ exist), then `configureAutomation` with that `name`, `prompt` and `schedule`, ta
 `sessionTemplate.config` = `{"mode": "autopilot", "autoApprove": "autoApprove"}`, `enabled: true`. Then run the
 Brain once (runAutomation) and confirm both are listed.
 
+## Unattended running (watchdog)
+
+A launchd agent (`ai.whatthef.factory-watchdog`, installed with `factory.py install-watchdog`, removed with
+`uninstall-watchdog`) runs `factory.py watchdog` at login and every 5 min: it restarts the dashboard, Ollama and the
+worker if they died (crash, reboot). It never un-pauses — Pause/Resume on the dashboard stays in charge.
+
 ## When the user says "stop" / "pause"
 
 1. `.venv/bin/python scripts/factory.py stop` (worker pauses; the current heavy step is killed and the
