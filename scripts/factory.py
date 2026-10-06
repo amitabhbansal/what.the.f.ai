@@ -1454,11 +1454,14 @@ def make_infographics(spec, gen, moving):
             continue
         out, stamp = gen / ("%02d.broll.mp4" % i), gen / ("%02d.info.json" % i)
         secs = round(scene_seconds(slug, i), 1)
-        key = json.dumps([k, sc[k], secs], sort_keys=True)
+        d = dict(sc[k])
+        if k in ("chart", "scale", "timeline") and sc.get("text"):  # the clip owns the screen, so it carries the scene's headline
+            d.setdefault("title", sc["text"])
+        key = json.dumps([k, d, secs], sort_keys=True)
         if not (out.exists() and stamp.exists() and stamp.read_text() == key):
             note(slug, f"🗺 scene {i + 1}: rendering the {k}")
             try:
-                infographic.render(k, sc[k], out, secs)
+                infographic.render(k, d, out, secs)
             except (RuntimeError, OSError) as e:
                 log(f"  ⚠ {slug}/{'%02d' % i}: {k} render failed — using the still: {str(e)[-300:]}")
                 out.unlink(missing_ok=True)

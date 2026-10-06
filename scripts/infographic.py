@@ -15,6 +15,7 @@ A scene asks for one in its spec (one of "map" / "chart" / "scale" / "timeline")
 Every kind can carry "title" (top label). Drawing is a pure function of time (seek-safe, deterministic).
 CLI: python scripts/infographic.py <kind> '<json>' out.mp4 [seconds]
 """
+from html import escape as _esc
 import json
 import pathlib
 import shutil
@@ -49,6 +50,7 @@ html,body{width:1080px;height:1920px;overflow:hidden;background:#05070d}
 <canvas id="cv" class="clip" width="1080" height="1920" data-start="0" data-duration="__DUR__" data-track-index="0"></canvas>
 __BODY__
 <div id="title" class="clip" data-start="0" data-duration="__DUR__" data-track-index="5">__TITLE__</div>
+<div aria-hidden="true" style="position:absolute;left:-9999px;top:0;font-family:Montserrat"><b style="font-weight:700">Aa1</b><b style="font-weight:800">Aa1</b><b style="font-weight:900">Aa1</b></div>
 </div>
 <script>
 const DUR=__DUR__, ACC="__ACC__", S=__SPEC__;
@@ -148,25 +150,32 @@ function draw(t){
 
 CHART = r"""
 const B=S.bars, LOG=!!S.log, f=v=>LOG?Math.log10(Math.max(v,1)):v, MAX=Math.max(...B.map(b=>f(b.value)));
-const TOP=520, GAP=Math.min(230,900/B.length), BH=GAP*.5, X0=80, W=920;
-const fmt=v=>v>=1e6?(v/1e6).toFixed(v>=1e7?0:1)+"M":v>=1e4?Math.round(v/1e3)+"K":Math.round(v).toLocaleString("en-US");
+// Everything stays inside x 80–1000: long units live once in the subtitle, each bar shows just its number.
+const N=B.length, GAP=Math.min(250,900/N), BH=Math.round(GAP*.42), X0=80, W=920, RIGHT=X0+W;
+const TOP=640+Math.round((900-N*GAP)/2)+60, UNIT=(S.unit||"").trim(), SHORT=UNIT.length<=5;
+const COUNT=Math.max(...B.map(b=>b.value))>=20;               // small scores (1–10) don't count up through "0"
+const fmt=v=>v>=1e6?(v/1e6).toFixed(v>=1e7?0:1)+"M":v>=1e4?Math.round(v/1e3)+"K":v<10&&v%1?v.toFixed(1):Math.round(v).toLocaleString("en-US");
+function fit(txt,max,px,wt){let s=px;do{ctx.font=`${wt} ${s}px Montserrat, Inter, sans-serif`;}while(ctx.measureText(txt).width>max&&--s>18);return s;}
 function draw(t){
   const g=ctx.createLinearGradient(0,0,0,1920);g.addColorStop(0,"#0e1424");g.addColorStop(1,"#04060b");
   ctx.fillStyle=g;ctx.fillRect(0,0,1080,1920);
+  if(UNIT&&!SHORT){ctx.save();ctx.globalAlpha=out(seg(t,.1,.5));fit(UNIT.toUpperCase(),W,34,"900");ctx.fillStyle=ACC;
+    ctx.textAlign="center";ctx.textBaseline="alphabetic";ctx.fillText(UNIT.toUpperCase(),540,TOP-118);ctx.restore();}
   B.forEach((b,i)=>{
-    const y=TOP+i*GAP, a=out(seg(t,.3+i*.35,.7+i*.35)), k=ease(seg(t,.5+i*.35,1.9+i*.35)), last=i===B.length-1;
+    const y=TOP+i*GAP, a=out(seg(t,.3+i*.35,.7+i*.35)), k=ease(seg(t,.5+i*.35,1.9+i*.35)), last=i===N-1;
     if(a<=0)return;
-    ctx.save();ctx.globalAlpha=a;
-    ctx.font="800 42px Montserrat, Inter, sans-serif";ctx.fillStyle="rgba(255,255,255,.9)";ctx.textBaseline="alphabetic";
-    ctx.fillText(b.label,X0,y-16);
+    ctx.save();ctx.globalAlpha=a;ctx.textAlign="left";
+    fit(b.label,W,44,"800");ctx.fillStyle="rgba(255,255,255,.92)";ctx.textBaseline="alphabetic";
+    ctx.fillText(b.label,X0,y-18);
     ctx.fillStyle="rgba(255,255,255,.08)";ctx.beginPath();ctx.roundRect(X0,y,W,BH,BH/2);ctx.fill();
     const w=Math.max(BH,W*f(b.value)/MAX*k);
     ctx.fillStyle=b.color||(last?ACC:"#4da3ff");ctx.beginPath();ctx.roundRect(X0,y,w,BH,BH/2);ctx.fill();
-    const txt=fmt(b.value*k)+(S.unit?" "+S.unit:"");ctx.font=`900 ${Math.round(BH*.5)}px Montserrat, Inter, sans-serif`;
-    const tw=ctx.measureText(txt).width, inside=tw+60<w;
-    ctx.fillStyle=inside?"#0b0b0b":"#fff";ctx.textBaseline="middle";
-    ctx.fillText(txt,inside?X0+w-tw-30:X0+w+24,y+BH/2+2);ctx.restore();});
-  if(LOG){ctx.font="700 26px Montserrat, Inter, sans-serif";ctx.fillStyle="rgba(255,255,255,.4)";ctx.fillText("log scale",X0,TOP+B.length*GAP+10);}
+    const txt=fmt(COUNT&&k<1?Math.round(b.value*k):b.value)+(UNIT&&SHORT?" "+UNIT:"");
+    fit(txt,W-60,Math.round(BH*.52),"900");
+    const tw=ctx.measureText(txt).width, inside=tw+60<w||X0+w+24+tw>RIGHT-10;
+    ctx.globalAlpha=a*(COUNT?1:out(seg(k,.15,.6)));ctx.fillStyle=inside?"#0b0b0b":"#fff";ctx.textBaseline="middle";
+    ctx.fillText(txt,inside?Math.max(X0+24,X0+w-tw-30):X0+w+24,y+BH/2+2);ctx.restore();});
+  if(LOG){ctx.font="700 26px Montserrat, Inter, sans-serif";ctx.fillStyle="rgba(255,255,255,.4)";ctx.textAlign="left";ctx.fillText("log scale",X0,TOP+N*GAP+10);}
 }"""
 
 SCALE = r"""
@@ -200,7 +209,7 @@ SCALE_CSS = """<style>.it{position:absolute;left:0;top:0;transform-origin:0 0}
 TIMELINE = r"""
 const EV=[...S.events].sort((a,b)=>a.ago-b.ago), FOCUS=S.focus;
 const FP=EV.find(e=>e.label===FOCUS)||EV[EV.length-1], MAX=Math.max(100,FP.ago*1.3,...EV.map(e=>e.ago*1.12));
-const NOW=2026, X=220, TOP=430, BOT=1510, H=BOT-TOP;
+const NOW=2026, X=220, TOP=S.title?560:430, BOT=1510, H=BOT-TOP;   // a title (scene headline) takes the top band
 const PERIODS=S._periods||[], START=80, END=Math.max(250,MAX), logAge=a=>Math.log10(1+Math.max(0,a)/30);
 const nice=[0,50,100,250,500,1000,2000,5000,10000,50000,100000,500000,1e6,2e6,5e6,1e7,2e7,5e7,1e8,2e8,5e8,1e9,2e9,4e9];
 function years(a){if(a===0)return "today"; if(a>=1e9)return (a/1e9).toFixed(a>=1e10?0:1).replace(/\.0$/,'')+" billion years"; if(a>=1e6)return (a/1e6).toFixed(a>=1e7?0:1).replace(/\.0$/,'')+" million years"; return Math.round(a).toLocaleString("en-US")+" years";}
@@ -219,7 +228,7 @@ function draw(t){
   EV.forEach((ev,i)=>{const seen=logAge(ev.ago)<logAge(span)*.96, a=out(seg(q,logAge(ev.ago)/logAge(END)-.08,logAge(ev.ago)/logAge(END)+.06));if(!seen&&a<=0)return; const y=yFor(ev.ago,span), focus=ev.label===FOCUS;
     if(y<TOP-90||y>BOT+120)return; ctx.save();ctx.globalAlpha=clamp(a);ctx.strokeStyle=focus?ACC:"rgba(255,255,255,.65)";ctx.lineWidth=focus?6:3;ctx.beginPath();ctx.moveTo(X,y);ctx.lineTo(focus?520:430,y);ctx.stroke();
     ctx.fillStyle=focus?ACC:"#fff";ctx.beginPath();ctx.arc(X,y,focus?16:10,0,7);ctx.fill();ctx.lineWidth=focus?5:3;ctx.strokeStyle="#05070d";ctx.stroke();
-    if(focus){ctx.shadowColor=ACC;ctx.shadowBlur=28;ctx.fillStyle="#fff";ctx.font="900 54px Montserrat, Inter, sans-serif";ctx.textAlign="left";ctx.textBaseline="bottom";ctx.fillText(ev.label,540,Math.max(720,Math.min(1440,y-14)));ctx.shadowBlur=0;ctx.font="900 38px Montserrat, Inter, sans-serif";ctx.fillStyle=ACC;ctx.fillText(years(ev.ago)+" ago",540,Math.max(770,Math.min(1490,y+38)));}
+    if(focus){ctx.shadowColor=ACC;ctx.shadowBlur=28;ctx.fillStyle="#fff";let fs=54;do{ctx.font=`900 ${fs}px Montserrat, Inter, sans-serif`;}while(ctx.measureText(ev.label).width>470&&--fs>28);ctx.textAlign="left";ctx.textBaseline="bottom";ctx.fillText(ev.label,540,Math.max(720,Math.min(1440,y-14)));ctx.shadowBlur=0;ctx.font="900 38px Montserrat, Inter, sans-serif";ctx.fillStyle=ACC;ctx.fillText(years(ev.ago)+" ago",540,Math.max(770,Math.min(1490,y+38)));}
     else{ctx.font="900 34px Montserrat, Inter, sans-serif";ctx.fillStyle="#fff";ctx.textAlign="left";ctx.textBaseline="bottom";ctx.fillText(ev.label,448,y-6);ctx.font="800 25px Montserrat, Inter, sans-serif";ctx.fillStyle="rgba(255,255,255,.55)";ctx.fillText(ev.ago<10000?hist(ev.ago):years(ev.ago)+" ago",448,y+28);}ctx.restore();});
   ctx.font="900 28px Montserrat, Inter, sans-serif";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillStyle="rgba(255,255,255,.9)";ctx.fillText("TODAY",X,TOP-50);
   ctx.font="800 24px Montserrat, Inter, sans-serif";ctx.fillStyle="rgba(255,255,255,.48)";ctx.textAlign="left";ctx.fillText("Camera span: "+years(span),70,1660);
@@ -295,7 +304,7 @@ def build(kind, spec, proj, seconds):
             f'<img class="it" src="{it["img"]}" alt="">'
             f'<div class="lab" id="lab{i}"><b></b><span></span></div>' for i, it in enumerate(spec["items"]))
         draw = SCALE
-    title = spec.get("title", "")
+    title = _esc(spec.get("title", ""))
     html = (HEAD.replace("__LIBS__", libs).replace("__BODY__", body).replace("__DRAW__", draw)
             .replace("__TITLE__", title).replace("__SPEC__", json.dumps(spec)).replace("__DUR__", f"{seconds:.2f}")
             .replace("__ACC__", ACCENT))
@@ -340,6 +349,8 @@ def check(kind, d):
         if not isinstance(b, list) or not 2 <= len(b) <= 5 or not all(
                 isinstance(x, dict) and x.get("label") and isinstance(x.get("value"), (int, float)) and x["value"] >= 0 for x in b):
             e.append("chart.bars must be 2–5 {label, value ≥ 0} (the punchline bar last)")
+        elif any(len(str(x["label"])) > 28 for x in b):
+            e.append("chart.bars labels must be ≤ 28 chars (they share one line with the bar)")
     elif kind == "scale":
         it = d.get("items")
         if not isinstance(it, list) or not 2 <= len(it) <= 5 or not all(

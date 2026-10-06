@@ -60,6 +60,11 @@ def title_size(text, big):
     return 64 if n <= 20 else 58 if n <= 28 else 52
 
 
+def owns_screen(f):
+    """Motion graphics that draw their own labels — headline, captions and handle stay off them."""
+    return any(f.get(k) for k in ("chart", "timeline", "scale"))
+
+
 def frame(spec, f, dur, cue, proj_dir, n_steps, step_no):
     """Returns (css, body_html, root_extra_html, js_lines) for one scene in the cinema style."""
     P = "f%02d" % f["n"]
@@ -124,8 +129,8 @@ def frame(spec, f, dur, cue, proj_dir, n_steps, step_no):
                       f'{{ x: {-dx // 2}, y: {-dy // 2}, scale: 1.12, duration: {dur + 0.5:.2f}, ease: "none" }}, 0);')
     body.append(f'<div id="{P}-shade"></div>')
 
-    # ── text layer (timeline scenes: the ruler fills the screen and carries its own labels — no text on top)
-    if f.get("timeline") and use_video:
+    # ── text layer (chart / timeline / scale clips fill the screen and carry their own labels — no text on top)
+    if owns_screen(f) and use_video:
         return css, "\n      ".join(body), "".join(root_extra), js
     if BRAND.get("handle"):
         mark = ""
@@ -156,7 +161,7 @@ def frame(spec, f, dur, cue, proj_dir, n_steps, step_no):
         js.append(f'tl.fromTo("#{P}-headcard .{P}-w", {{ opacity: 0, scale: 0.85 }}, {{ opacity: 1, scale: 1, duration: 0.28, ease: "power3.out", stagger: 0.05 }}, 0.1);')
     if has_hi:
         js.append(f'tl.fromTo(".{P}-hi", {{ scale: 1 }}, {{ keyframes: [{{ scale: 1.12, duration: 0.12 }}, {{ scale: 1, duration: 0.2 }}] }}, {max(cue, 0.4):.2f});')
-    if f.get("cite") and L != "cta":  # on-screen receipt: where this claim comes from
+    if f.get("cite") and f.get("cite_tag") and L != "cta":  # on-screen label (e.g. REAL LIFE); sources go in the post caption
         body.append(f'<div id="{P}-cite" style="position:absolute;left:{SAFE_LEFT}px;top:1072px;max-width:{W - SAFE_LEFT - SAFE_RIGHT}px;'
                     f'display:flex;align-items:center;gap:12px;padding:9px 18px 9px 12px;border-radius:12px;'
                     f'background:rgba(8,10,14,.72);border:2px solid {acc};font-weight:800;font-size:25px;letter-spacing:.01em;'

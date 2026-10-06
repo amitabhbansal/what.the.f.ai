@@ -256,8 +256,10 @@ Writing rules (the validator enforces most of them):
   - **Scale comparison** — `"scale": {"items": [{"label": "You", "m": 1.75, "draw": "an adult man standing"},
     {"label": "Blue whale", "m": 30, "draw": "a blue whale"}]}` — real photo cut-outs lined up at TRUE scale; the
     camera starts on the smallest and pulls back until the biggest fits. `m` = height in metres; use `len` instead for long things seen from the side (whale, bus, snake).
-  - Map / chart / scale scenes still need an `img` (fallback + thumbnail) and an `hi`/`text` like any scene; their
-    clip plays full-screen with the captions on top. Don't put a `title` in them when the scene text says the same.
+  - Map / chart / scale / timeline scenes still need an `img` (fallback + thumbnail) and an `hi`/`text` like any scene.
+    Chart, scale and timeline clips own the whole screen: no headline, captions or handle are drawn over them (the
+    narrator still speaks), and they show the scene `text` as their own title at the top. Prefer them off the hook
+    scene. Map clips play with the captions on top. Chart `unit` is shown once above the bars — keep bar labels ≤ 28 chars.
   - **Robot cameo** — `"robot": "<where in the picture>"` puts our robot into that scene's photo as a 3D toy (e.g.
     "standing on the cutting board next to the apple, looking at it"). Max ONE per reel, on the hook or the payoff
     — it's the page's signature, not a gimmick on every scene. Never on scenes with real people or press photos.
@@ -268,10 +270,10 @@ Writing rules (the validator enforces most of them):
     generated WITH its own matching sound, mixed quietly under the narrator. Owner-approved: give EVERY AI-animated
     scene a `sound` that fits what is on screen (space, ocean, storms, kitchens, crowds…). Skip it only where silence
     is the point.
-  - **Source tag ("receipt")** — `"cite": "NASA · 2023"` on a scene shows a small SOURCE pill under the headline
-    while that claim is spoken. Put one on the 2–4 scenes with the most surprising claims (agency/journal/book +
-    year or chapter, ≤52 chars). It is what makes viewers trust and share a fact; never invent a source — only cite
-    what the Researcher actually verified.
+  - **Source tag ("receipt")** — `"cite": "NASA · 2023"` on a scene. Sources are NOT shown on screen (owner's call);
+    the scenes' cites become a "📚 Sources: …" line at the bottom of the post caption. Put one on the 2–4 scenes with
+    the most surprising claims (agency/journal/book + year or chapter, ≤52 chars). It is what makes viewers trust
+    and share a fact; never invent a source — only cite what the Researcher actually verified.
   - **Pronunciation** — `"say": {"Chiranjeevi": "Chirun-jeevee"}` respells words for the narrator only (captions keep
     the real spelling). Use it for non-English names (Sanskrit, Maori, Welsh, place names) that an English voice
     would mangle; write the respelling the way an English reader would sound it out.

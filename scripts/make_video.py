@@ -733,7 +733,7 @@ def build(spec, proj):
     if is_cinema(spec):
         import layout_cinema as lc
         (proj / ".hyperframes").mkdir(exist_ok=True)
-        (proj / ".hyperframes" / "caption-skin.html").write_text(lc.caption_skin(spec.get("accent"), [f["n"] for f in fr if f.get("timeline") and f["layout"] in ("hook", "photo", "video") and (pub / ("%02d.broll.mp4" % f["idx"])).exists()]))
+        (proj / ".hyperframes" / "caption-skin.html").write_text(lc.caption_skin(spec.get("accent"), [f["n"] for f in fr if lc.owns_screen(f) and f["layout"] in ("hook", "photo", "video") and (pub / ("%02d.broll.mp4" % f["idx"])).exists()]))
     run(["node", str(FE / "captions.mjs"), "build", "--storyboard", "./STORYBOARD.md", "--audio-meta", "./audio_meta.json",
          "--hyperframes", ".", "--out", "./caption_groups.json"], proj)
     run(["node", str(FE / "assemble-index.mjs"), "--storyboard", "./STORYBOARD.md", "--hyperframes", "."], proj)
@@ -855,6 +855,22 @@ def clean_cover(proj, cover, at=0.9):
         shutil.rmtree(snap, ignore_errors=True)
 
 
+def sources_line(spec):
+    """'📚 Sources: NASA · 2023 | Smithsonian' for the bottom of the post caption — the scenes' cite tags, else the
+    source sites' domains. Cite tags with their own cite_tag (e.g. REAL LIFE) are labels, not sources."""
+    seen, out = set(), []
+    for s in spec.get("scenes", []):
+        c = (s.get("cite") or "").strip()
+        if c and not s.get("cite_tag") and c.lower() not in seen:
+            seen.add(c.lower()); out.append(c)
+    if not out:
+        for u in spec.get("sources", []):
+            d = re.sub(r"^www\.", "", (re.match(r"https?://([^/]+)", str(u)) or [None, ""])[1])
+            if d and d not in seen:
+                seen.add(d); out.append(d)
+    return ("📚 Sources: " + " | ".join(out[:5])) if out else ""
+
+
 def render(spec, proj):
     r = run(["npx", "hyperframes", "check"], proj, check=False)
     errs = [l for l in r.stdout.splitlines() if "✗" in l]
@@ -879,6 +895,9 @@ def render(spec, proj):
     d = run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(dst)], proj).stdout.strip()
     if spec.get("caption") or spec.get("hashtags") or spec.get("sources"):
         cap = spec.get("caption", spec["title"]) + (f"\n{spec['share_line']}" if spec.get("share_line") else "")
+        src_line = sources_line(spec)
+        if src_line:
+            cap += "\n\n" + src_line
         side = [cap, "", " ".join("#" + h.lstrip("#") for h in spec.get("hashtags", []))]
         beats = [s_["text"] for s_ in spec["scenes"][1:] if s_.get("text") and s_["text"].lower() != spec["title"].lower()]
         alt = spec.get("alt_text") or (f"Short fact video: {spec['title'].rstrip('?.!')}. Scenes show: "
