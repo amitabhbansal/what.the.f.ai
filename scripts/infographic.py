@@ -84,23 +84,28 @@ const FLY=Math.min(DUR*.55,3.2);
 const earthImg=document.getElementById("earthTexture");
 const earth=document.createElement("canvas"), ectx=earth.getContext("2d",{willReadFrequently:true});
 const globe=document.createElement("canvas"), gctx=globe.getContext("2d");
-const GW=380, GH=380, GR=GW/2-2; globe.width=GW; globe.height=GH;
-let earthData=null;
-const sx0=new Float32Array(GW*GH), sy0=new Float32Array(GW*GH), sz0=new Float32Array(GW*GH);
-for(let y=0,i=0;y<GH;y++){for(let x=0;x<GW;x++,i++){const nx=(x+.5-GW/2)/GR, ny=(y+.5-GH/2)/GR, rr=nx*nx+ny*ny;
-  if(rr<=1){sx0[i]=nx;sy0[i]=-ny;sz0[i]=Math.sqrt(1-rr);}else{sz0[i]=-1;}}}
-function prepEarth(){if(VECTOR||earthData||!earthImg||!earthImg.complete||!earthImg.naturalWidth)return;earth.width=1024;earth.height=512;ectx.drawImage(earthImg,0,0,earth.width,earth.height);earthData=ectx.getImageData(0,0,earth.width,earth.height);}
-function renderEarth(R){prepEarth();if(!earthData)return false;
-  const outImg=gctx.createImageData(GW,GH), od=outImg.data, id=earthData.data, ew=earth.width, eh=earth.height;
-  for(let i=0,di=0;i<sz0.length;i++,di+=4){if(sz0[i]<0){od[di+3]=0;continue;}
-    const ll=proj.invert([CX+sx0[i]*R,CY-sy0[i]*R]); if(!ll){od[di+3]=0;continue;}
-    let u=(ll[0]+180)/360; u=u-Math.floor(u);
-    const sx=Math.min(ew-1,Math.max(0,Math.floor(u*ew))), sy=Math.min(eh-1,Math.max(0,Math.floor((90-ll[1])/180*eh)));
-    const si=(sy*ew+sx)*4; od[di]=id[si]; od[di+1]=id[si+1]; od[di+2]=id[si+2]; od[di+3]=255;}
-  gctx.putImageData(outImg,0,0);
-  gctx.globalCompositeOperation="source-atop"; const shade=gctx.createRadialGradient(GW*.38,GH*.32,20,GW/2,GH/2,GR*.98);
-  shade.addColorStop(0,"rgba(255,255,255,.18)");shade.addColorStop(.55,"rgba(0,0,0,0)");shade.addColorStop(1,"rgba(0,0,0,.52)");gctx.fillStyle=shade;gctx.fillRect(0,0,GW,GH);
-  gctx.globalCompositeOperation="source-over";return true;}
+const GW=1080, GH=1920; globe.width=GW; globe.height=GH;
+let earthData=null, outImg=null;
+function prepEarth(){if(VECTOR||earthData||!earthImg||!earthImg.complete||!earthImg.naturalWidth)return;earth.width=Math.min(5400,earthImg.naturalWidth);earth.height=Math.round(earth.width/2);ectx.drawImage(earthImg,0,0,earth.width,earth.height);earthData=ectx.getImageData(0,0,earth.width,earth.height);}
+function renderEarth(R,c){prepEarth();if(!earthData)return false;
+  if(!outImg)outImg=gctx.createImageData(GW,GH);
+  const od=outImg.data, id=earthData.data, ew=earth.width, eh=earth.height, D=Math.PI/180;
+  const l0=c[0]*D, p0=c[1]*D, sp0=Math.sin(p0), cp0=Math.cos(p0);
+  const x0=Math.max(0,Math.floor(CX-R)), x1=Math.min(GW,Math.ceil(CX+R)), y0=Math.max(0,Math.floor(CY-R)), y1=Math.min(GH,Math.ceil(CY+R));
+  od.fill(0);
+  for(let y=y0;y<y1;y++){const ny=(CY-y-.5)/R;
+    for(let x=x0;x<x1;x++){const nx=(x+.5-CX)/R, rr=nx*nx+ny*ny; if(rr>1)continue;
+      const rho=Math.sqrt(rr), sc=rho, cc=Math.sqrt(1-rr);
+      const lat=rho?Math.asin(cc*sp0+ny*sc*cp0/rho):p0;
+      const lon=l0+Math.atan2(nx*sc,rho*cc*cp0-ny*sc*sp0);
+      let u=(lon/D+180)/360; u-=Math.floor(u);
+      const fx=u*ew-.5, fy=Math.min(eh-1.001,Math.max(0,(90-lat/D)/180*eh-.5));
+      let ix=Math.floor(fx); const ax=fx-ix; ix=(ix+ew)%ew; const ix2=(ix+1)%ew;
+      const iy=Math.floor(fy), ay=fy-iy, iy2=Math.min(eh-1,iy+1);
+      const a=(iy*ew+ix)*4, b=(iy*ew+ix2)*4, e=(iy2*ew+ix)*4, f=(iy2*ew+ix2)*4, di=(y*GW+x)*4;
+      for(let k=0;k<3;k++){od[di+k]=(id[a+k]*(1-ax)+id[b+k]*ax)*(1-ay)+(id[e+k]*(1-ax)+id[f+k]*ax)*ay;}
+      od[di+3]=255;}}
+  gctx.putImageData(outImg,0,0);return true;}
 function draw(t){
   const k=ease(seg(t,.2,.2+FLY)), c=gi(k), z=from[2]*Math.pow(to[2]/from[2],k)*(1+.03*t/DUR), R=R0*z;
   proj.rotate([-c[0],-c[1]]).scale(R);
@@ -112,9 +117,11 @@ function draw(t){
     ctx.beginPath();path(world);ctx.fillStyle="#2f4f3c";ctx.fill();
   }else{
     ctx.save();ctx.beginPath();path({type:"Sphere"});ctx.clip();ctx.imageSmoothingEnabled=true;
-    if(R>R0*8)ctx.filter="blur(1.4px)";
-    if(renderEarth(R))ctx.drawImage(globe,CX-R,CY-R,R*2,R*2);else{ctx.fillStyle="#12345f";ctx.fill();}
-    ctx.filter="none";ctx.restore();
+    if(renderEarth(R,c)){ctx.drawImage(globe,0,0);
+      const sh=ctx.createRadialGradient(CX-.24*R,CY-.36*R,R*.1,CX,CY,R*.98);
+      sh.addColorStop(0,"rgba(255,255,255,.18)");sh.addColorStop(.55,"rgba(0,0,0,0)");sh.addColorStop(1,"rgba(0,0,0,.52)");ctx.fillStyle=sh;ctx.fillRect(0,0,1080,1920);
+    }else{ctx.fillStyle="#12345f";ctx.fill();}
+    ctx.restore();
     ctx.beginPath();path(grat);ctx.strokeStyle="rgba(255,255,255,.07)";ctx.lineWidth=1;ctx.stroke();
   }
   const hk=out(seg(t,.4+FLY*.8,.9+FLY*.8));
