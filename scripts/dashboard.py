@@ -99,7 +99,7 @@ function toast(msg, ok=true){const w=$('#toasts'); const d=document.createElemen
 function playingWithin(el){return !!el && $$('video,audio',el).some(v=>!v.paused && !v.ended)}
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-gpt-copy]'); if(!b) return; const n=($('#gpt-n')?.value)||'10'; const url='/api/chatgpt-prompt?n='+encodeURIComponent(n); try{if(window.ClipboardItem&&navigator.clipboard?.write){await navigator.clipboard.write([new ClipboardItem({'text/plain':fetch(url,{cache:'no-store'}).then(r=>r.blob())})])}else{const t=await (await fetch(url,{cache:'no-store'})).text(); await navigator.clipboard.writeText(t)} toast('Prompt copied — now paste it into ChatGPT')}catch(err){toast('Could not copy automatically — opening the prompt; select all and copy it',false); window.open(url,'_blank')}});
 function editingWithin(el){return !!el && (el.contains(document.activeElement) && /^(TEXTAREA|INPUT|SELECT)$/.test(document.activeElement.tagName))}
-function patch(id, html, sig, force=false){const el=document.getElementById(id); if(!el) return; if(!force && S.sigs[id]===sig) return; if(!force && (playingWithin(el) || editingWithin(el) || el.dataset.busy==='1')) return; el.innerHTML=html; el.classList.remove('loading'); S.sigs[id]=sig; hydrateTabs(); applyLogFilter(); maybeScrollReview();}
+function patch(id, html, sig, force=false){const el=document.getElementById(id); if(!el) return; if(!force && S.sigs[id]===sig) return; if(!force && (playingWithin(el) || editingWithin(el) || el.dataset.busy==='1')) return; const openD=$$('details[id][open]',el).map(d=>d.id); el.innerHTML=html; openD.forEach(i=>{const d=document.getElementById(i); if(d) d.open=true}); applyLibFilter(); el.classList.remove('loading'); S.sigs[id]=sig; hydrateTabs(); applyLogFilter(); maybeScrollReview();}
 function hydrateTabs(){S.activeTab=normTab(S.activeTab); $$('.nav button').forEach(b=>{const on=normTab(b.dataset.tab)===S.activeTab; b.classList.toggle('active',on);}); $$('.view').forEach(v=>v.classList.toggle('active', v.id==='tab-'+S.activeTab));}
 function setBadge(id,n){const b=$(id); if(!b) return; b.textContent=n?String(n):''; b.hidden=!n;}
 function updateCounts(c={}){setBadge('#badge-ideas',(c.proposed||0)+(c.revise||0)); setBadge('#badge-ready',c.finished||0); setBadge('#badge-system',c.alerts||0);}
@@ -116,6 +116,8 @@ document.addEventListener('keydown',e=>{if(!$('#carousel-modal')?.hidden){if(e.k
 document.addEventListener('click',e=>{if(e.target.id==='carousel-modal'||e.target.closest('[data-carousel-close]')){closeCarousel();return} const step=e.target.closest('[data-carousel-step]'); if(step){carouselGo(Number(step.dataset.carouselStep||1)); return} const car=e.target.closest('[data-carousel]'); if(car){openCarousel(car);return} const tab=e.target.closest('[data-tab]'); if(tab){S.activeTab=normTab(tab.dataset.tab); localStorage.setItem('factoryTab',S.activeTab); hydrateTabs(); if(tab.dataset.jump==='review'){history.replaceState(null,'','#review'); maybeScrollReview()} else if(tab.tagName==='BUTTON'){history.replaceState(null,' ',location.pathname)} return} const copy=e.target.closest('[data-copy]'); if(copy&&!copy.disabled){navigator.clipboard.writeText(copy.dataset.copy||'').then(()=>toast(copy.dataset.copyLabel||'Copied')).catch(()=>toast('Could not copy',false)); return} const play=e.target.closest('[data-video]'); if(play){const v=document.createElement('video'); v.controls=true; v.autoplay=true; v.preload='metadata'; v.src=play.dataset.video; play.replaceWith(v); v.play().catch(()=>{});}});
 document.addEventListener('input',e=>{if(e.target.id==='log-filter') applyLogFilter();});
 window.addEventListener('hashchange',()=>{if(location.hash==='#review'){S.activeTab='home'; hydrateTabs(); maybeScrollReview();}});
+function applyLibFilter(){const f=S.lib||localStorage.getItem('libFilter')||'todo'; $$('[data-lib-filter]').forEach(b=>b.classList.toggle('on',b.dataset.libFilter===f)); let n=0; $$('#library-section .card.reel').forEach(c=>{const show=f==='all'||(f==='posted')===(c.dataset.posted==='1'); c.style.display=show?'':'none'; if(show) n++}); const c=$('#lib-count'); if(c) c.textContent=n+' shown';}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-lib-filter]'); if(!b) return; S.lib=b.dataset.libFilter; localStorage.setItem('libFilter',S.lib); applyLibFilter();});
 function applyLogFilter(){const q=($('#log-filter')?.value||'').toLowerCase(); $$('.log-line').forEach(l=>{l.style.display=!q||l.textContent.toLowerCase().includes(q)?'':'none'});}
 document.addEventListener('submit',async e=>{const f=e.target; if(!(f instanceof HTMLFormElement)) return; e.preventDefault(); const path=new URL(f.action).pathname; const dangerous=['/delete-reel','/cancel','/restart-worker','/pause','/dismiss-failed']; if(dangerous.includes(path)&&!confirm(f.dataset.confirm||'Are you sure?')) return; const btn=e.submitter||f.querySelector('button'); if(btn?.disabled) return; const body=new URLSearchParams(new FormData(f,btn)); const label=btn?btn.innerHTML:''; if(btn){btn.disabled=true; btn.innerHTML='⏳ Saving…'} const holder=f.closest('.scene,.card,.column,#topbar-dynamic'); if(holder) holder.dataset.busy='1'; try{const res=await fetch(path,{method:'POST',body,headers:{'X-Fetch':'1'}}); const j=await res.json().catch(()=>({ok:false,msg:'The dashboard did not answer properly — please reload the page.'})); toast(j.msg||(j.ok?'Updated':'Action failed'),!!j.ok); if(j.reload){setTimeout(()=>location.reload(),1200); return} if(document.activeElement&&f.contains(document.activeElement)) document.activeElement.blur(); const scene=f.closest('.scene'); if(scene) await refreshScene(scene); await state(true);}catch(err){toast('Dashboard not reachable',false)} finally{if(btn){btn.disabled=false; btn.innerHTML=label} if(holder) delete holder.dataset.busy;}});
 window.addEventListener('load',()=>{hydrateTabs(); state(true); setInterval(()=>state(false),2500);});
@@ -196,7 +198,9 @@ def fmt_dur(seconds):
         return f"{seconds}s"
     if seconds < 3600:
         return f"{seconds//60}m {seconds%60:02d}s"
-    return f"{seconds//3600}h {(seconds%3600)//60:02d}m"
+    if seconds < 86400:
+        return f"{seconds//3600}h {(seconds%3600)//60:02d}m"
+    return f"{seconds//86400}d {(seconds%86400)//3600}h"
 
 
 def now_ts():
@@ -403,21 +407,70 @@ def render_hero():
           <div class="tiny muted">{pct}% overall · step {E(step)} · {E(detail)}</div>
           {render_stepper(ph)}
           <div class="kv"><div><span class="muted tiny">Elapsed</span><b>{elapsed}</b></div><div><span class="muted tiny">ETA</span><b>{fmt_dur(eta)}</b></div><div><span class="muted tiny">Scenes</span><b>{len(spec.get('scenes', []))}</b></div></div>
+          {scene_strip(active_slug, spec)}
         </div>"""
         events = f'<div class="card"><h3>Latest on this reel</h3><div class="event-list">{render_events(event_tail(active_slug, 5))}</div></div>'
     else:
         main = '<div class="card hero-main"><span class="big-status">Idle</span><h2 class="title" style="margin-top:14px">Nothing is producing right now</h2><p class="subtitle">Approve an idea or clear reviews to feed the pipeline.</p><div class="progress" style="margin-top:18px"><i style="width:0%"></i></div></div>'
         events = f'<div class="card"><h3>Recent activity</h3><div class="event-list">{render_events(event_tail(None, 5))}</div></div>'
-    scouts = []
-    for slug, p in progress.items():
-        if p.get("phase") == "scout":
-            spec, _ = current_spec(slug)
-            total = p.get("total") or 0
-            step = p.get("step") or 0
-            pct = int(100 * step / total) if total else 10
-            scouts.append(f'<div class="surface"><b>Scout lane · {E(spec.get("title", slug))}</b><div class="progress thin" style="margin:8px 0"><i style="width:{pct}%"></i></div><div class="tiny muted">{E(p.get("detail", "prefetching real photos"))}</div></div>')
-    scout_html = '<div class="card"><h3>Parallel scout lane</h3><div class="lane">' + ("".join(scouts[:3]) if scouts else '<div class="empty">No background scouting right now.</div>') + '</div></div>'
-    return f'<div class="hero">{main}<div class="grid">{events}{scout_html}</div></div>'
+    return f'<div class="hero">{main}<div class="grid hero-side">{events}{render_pipeline_card()}</div></div>'
+
+
+def scene_strip(slug, spec):
+    """Thumbnails of the visual picked for every scene of the reel in production (score + source)."""
+    gen = ROOT / "assets" / "gen" / slug
+    choices = read_json(gen / "choices.json", {}) or {}
+    tiles = []
+    for i, sc in enumerate(spec.get("scenes", [])):
+        key = f"{i:02d}"
+        img = next((gen / f"{key}{ext}" for ext in (".png", ".jpg") if (gen / f"{key}{ext}").exists()), None)
+        c = choices.get(key) or {}
+        pick = str(c.get("chosen") or "")
+        src = "AI" if pick.startswith("ai") else "📷" if pick.startswith("stock") else ("📊" if any(sc.get(k) for k in ("map", "chart", "scale")) else "")
+        moving = "🎥" if c.get("video") or (gen / f"{key}.broll.mp4").exists() else ""
+        score = f'{c["score"]:.1f}' if isinstance(c.get("score"), (int, float)) else ""
+        inner = f'<img loading="lazy" src="{rel_media("gen", img)}?v={int(img.stat().st_mtime)}" alt="">' if img else '<div class="strip-ph">…</div>'
+        label = " ".join(x for x in (src, score and f"★{score}", moving) if x)
+        tip = E(sc.get("text", ""), quote=True)
+        tiles.append(f'<div class="strip-tile" title="{tip}">{inner}<span class="strip-n">{i + 1}</span>{f"<span class=strip-meta>{E(label)}</span>" if label else ""}</div>')
+    if not tiles:
+        return ""
+    return ('<div class="strip-head tiny muted">Scenes · 📷 real photo · AI generated · ★ Art Director score · 🎥 moving footage</div>'
+            '<div class="scene-strip">' + "".join(tiles) + "</div>")
+
+
+def run_stats():
+    """Throughput numbers from runs.jsonl: finished last 7 days, typical minutes per reel, success rate."""
+    runs = []
+    try:
+        for line in (fx.ST / "runs.jsonl").read_text().splitlines()[-400:]:
+            try:
+                runs.append(json.loads(line))
+            except ValueError:
+                pass
+    except OSError:
+        pass
+    week_ago = (datetime.datetime.now() - datetime.timedelta(days=7)).isoformat()
+    recent = [r for r in runs if str(r.get("ts", "")) >= week_ago]
+    done = [r for r in recent if r.get("outcome") == "done"]
+    mins = [r["minutes"] for r in runs if r.get("outcome") == "done" and (r.get("minutes") or 0) >= 8][-25:]
+    return {"week_done": len(done), "week_total": len(recent),
+            "typical_min": median(mins) if mins else None,
+            "success": (100 * len(done) / len(recent)) if recent else None}
+
+
+def render_pipeline_card():
+    st = run_stats()
+    counts = counts_snapshot()
+    queued = counts.get("ready", 0) + counts.get("finishing", 0) + counts.get("producing", 0)
+    eta = fmt_dur(queued * st["typical_min"] * 60) if st["typical_min"] and queued else "—"
+    ready_post = len(finished_videos())
+    posted = len({r["slug"] for r in insights_rows()} | set(pub.published("reel")))
+    cells = [("Made · 7 days", st["week_done"]), ("Typical reel", f'{st["typical_min"]:.0f} min' if st["typical_min"] else "—"),
+             ("Success · 7 days", f'{st["success"]:.0f}%' if st["success"] is not None else "—"),
+             ("Queue clears in", eta), ("In queue", queued), ("Finished · not posted", max(0, ready_post - posted))]
+    body = "".join(f'<div><span class="muted tiny">{E(k)}</span><b>{E(str(v))}</b></div>' for k, v in cells)
+    return f'<div class="card"><h3>Pipeline at a glance</h3><div class="kv kv-2">{body}</div></div>'
 
 
 def scene_rows(spec):
@@ -633,19 +686,33 @@ def render_queue():
     ready = queue_specs("ready")
     finishing = queue_specs("finishing")
     producing = queue_specs("producing")
-    combined = [(s, "finishing") for s in finishing] + [(s, "ready") for s in ready] + [(s, "producing") for s in producing]
+    combined = [(s, "producing") for s in producing] + [(s, "finishing") for s in finishing] + [(s, "ready") for s in ready]
     items = []
-    for i, (spec, state) in enumerate(combined[:18], 1):
+    for i, (spec, state) in enumerate(combined, 1):
         slug = spec.get("slug", "")
-        state_badge = '<span class="badge hot">render next</span>' if state == "finishing" else '<span class="badge good">making now</span>' if state == "producing" else '<span class="badge">approved</span>'
+        state_badge = '<span class="badge hot">render next</span>' if state == "finishing" else '<span class="badge good">making now</span>' if state == "producing" else ""
         actions = ""
         if state in ("ready", "finishing"):
             paths = ready if state == "ready" else finishing
             pos, total = paths.index(spec), len(paths)
             actions = '<div class="qactions">' + pform("move-queue", {"state": state, "slug": slug, "how": "top"}, "Top", "ghost", disabled=pos == 0) + pform("move-queue", {"state": state, "slug": slug, "how": "up"}, "↑", "ghost", disabled=pos == 0) + pform("move-queue", {"state": state, "slug": slug, "how": "down"}, "↓", "ghost", disabled=pos == total - 1) + pform("cancel", {"slug": slug}, "Cancel", "no", confirm="Cancel this queued reel?") + '</div>'
-        items.append(f'<div class="qitem compact"><div class="qnum">{i}</div><div><b>{E(spec.get("title", slug))}</b><div class="tiny muted">{E(slug)}</div><div class="qmeta"><span class="badge">{E(spec.get("genre", "?"))}</span><span class="badge">{len(spec.get("scenes", []))} scenes</span>{state_badge}</div></div>{actions}</div>')
-    body = "".join(items) if items else '<div class="empty">No approved reels waiting. Approve ideas and they will appear here.</div>'
-    return '<div class="section-head"><div><h2>Up next</h2><p>Oldest approved item runs next. Move a reel up when timing matters.</p></div></div><div class="queue-list">' + body + '</div>'
+        kind = kind_badge(reel_kind(spec))
+        items.append(f'<div class="qitem compact"><div class="qnum">{i}</div><div class="qbody"><b>{E(spec.get("title", slug))}</b><div class="qmeta">{kind}<span class="badge">{E(spec.get("genre", "?"))}</span><span class="badge">{len(spec.get("scenes", []))} scenes</span>{state_badge}</div></div>{actions}</div>')
+    if not items:
+        return '<div class="section-head"><div><h2>Up next</h2></div></div><div class="empty">No approved reels waiting. Approve ideas and they will appear here.</div>'
+    st = run_stats()
+    eta = f' · clears in ~{fmt_dur(len(combined) * st["typical_min"] * 60)} at ~{st["typical_min"]:.0f} min/reel' if st["typical_min"] else ""
+    mix = {}
+    for spec, _ in combined:
+        g = spec.get("genre", "?"); mix[g] = mix.get(g, 0) + 1
+    top = sorted(mix.items(), key=lambda kv: -kv[1])
+    mix_html = "".join(f'<span class="badge">{E(g)} · {n}</span>' for g, n in top[:8]) + (f'<span class="badge">+{len(top) - 8} genres</span>' if len(top) > 8 else "")
+    SHOW = 8
+    body = "".join(items[:SHOW])
+    if len(items) > SHOW:
+        body += f'<details id="queue-more" class="queue-more"><summary>Show all {len(items)} ({len(items) - SHOW} more)</summary><div class="queue-list">{"".join(items[SHOW:])}</div></details>'
+    return (f'<div class="section-head"><div><h2>Up next · {len(combined)}</h2><p>Oldest approved runs first{eta}. Move a reel up when timing matters.</p></div></div>'
+            f'<div class="chips genre-mix">{mix_html}</div><div class="queue-list">{body}</div>')
 
 
 def parse_caption_file(txt):
@@ -868,6 +935,7 @@ def library_items():
     done_specs = {p.stem: load_spec_path(p) for p in (fx.Q / "done").glob("*.json")}
     insights = {r["slug"]: r for r in insights_rows()}
     top_slugs = top_performer_slugs()
+    posted_set = set(pub.published("reel"))
     out = []
     qa_by = {}
     try:
@@ -911,17 +979,28 @@ def library_items():
             look = f" · look {qa['ai_score']}/10" if qa.get("ai_score") is not None else ""
             head = "✅ Final QA passed" if qa["pass"] else "⚠️ Check before posting"
             items = "".join(f"<li>{E(x)}</li>" for x in probs[:4])
-            qa_html = (f'<div class="qa {"ok" if qa["pass"] else "warn"}"><b>{head}</b>{look}'
-                       + (f"<ul>{items}</ul>" if items else "") + "</div>")
+            if items:
+                qa_html = (f'<details class="qa {"ok" if qa["pass"] else "warn"}"{"" if qa["pass"] else " open"}><summary><b>{head}</b>{look}'
+                           f' <span class="tiny muted">· {len(probs[:4])} note{"s" if len(probs[:4]) != 1 else ""}</span></summary><ul>{items}</ul></details>')
+            else:
+                qa_html = f'<div class="qa ok"><b>{head}</b>{look}</div>'
         else:
             qa_html = ""
-        out.append(f'<div class="card reel"><div class="poster">{poster_html}</div><div class="reel-body"><h3>{E(spec.get("title", slug))}</h3><div class="tiny muted">{kind_badge(reel_kind(spec, slug))} {E(slug)} · {E(v.parent.name)}</div>{qa_html}{top_badge}{metrics}<div class="caption-block small">{E(cap) if cap else "Caption missing."}</div><div class="hashtags">{hash_chips}</div><div class="copy-row"><button type="button" class="ghost" data-copy="{E(copy_text, quote=True)}" data-copy-label="Caption copied">Copy caption</button>{pinned_btn}{alt_btn}<a class="btn" href="{rel_media("out", v)}" download>Download</a></div>{ig_post_html(slug, ins)}{car_html}<div class="actions"><a class="btn ghost" href="{rel_media("out", txt)}" target="_blank">Sources</a>' + pform("delete-reel", {"slug": slug}, "🗑 Delete", "no", confirm="Delete this reel and its working data? This cannot be undone.") + '</div></div></div>')
+        is_posted = bool(ins) or slug in posted_set
+        out.append(f'<div class="card reel" data-posted="{1 if is_posted else 0}"><div class="poster">{poster_html}</div><div class="reel-body"><h3>{E(spec.get("title", slug))}</h3><div class="tiny muted">{kind_badge(reel_kind(spec, slug))} {E(slug)} · {E(v.parent.name)}</div>{qa_html}{top_badge}{metrics}<details class="caption-det"><summary class="small">Caption &amp; hashtags</summary><div class="caption-block small">{E(cap) if cap else "Caption missing."}</div><div class="hashtags">{hash_chips}</div></details><div class="copy-row"><button type="button" class="ghost" data-copy="{E(copy_text, quote=True)}" data-copy-label="Caption copied">Copy caption</button>{pinned_btn}{alt_btn}<a class="btn" href="{rel_media("out", v)}" download>Download</a></div>{ig_post_html(slug, ins)}{car_html}<div class="actions"><a class="btn ghost" href="{rel_media("out", txt)}" target="_blank">Sources</a>' + pform("delete-reel", {"slug": slug}, "🗑 Delete", "no", confirm="Delete this reel and its working data? This cannot be undone.") + '</div></div></div>')
     return out
 
 
 def render_library():
     items = library_items()
-    return '<div class="section-head"><div><h2>Ready to post</h2><p>Finished reels — 📤 posts straight to Instagram, or copy and post by hand. Captions are visible and copy exactly with hashtags.</p></div></div>' + (f'<div class="library-grid">{"".join(items[:60])}</div>' if items else '<div class="empty">No rendered reels yet. Finished reels will appear here with caption, download and carousel buttons.</div>')
+    if not items:
+        return '<div class="section-head"><div><h2>Ready to post</h2></div></div><div class="empty">No rendered reels yet. Finished reels will appear here with caption, download and carousel buttons.</div>'
+    n_posted = sum('data-posted="1"' in x for x in items)
+    bar = (f'<div class="lib-filter"><button type="button" class="ghost" data-lib-filter="todo">📝 Not posted · {len(items) - n_posted}</button>'
+           f'<button type="button" class="ghost" data-lib-filter="posted">✅ Posted · {n_posted}</button>'
+           f'<button type="button" class="ghost" data-lib-filter="all">All · {len(items)}</button><span id="lib-count" class="tiny muted"></span></div>')
+    return ('<div class="section-head"><div><h2>Ready to post</h2><p>Newest first. 📤 posts straight to Instagram, or copy the caption and post by hand.</p></div></div>'
+            + bar + f'<div class="library-grid">{"".join(items[:80])}</div>')
 
 
 def render_analytics():
@@ -930,14 +1009,42 @@ def render_analytics():
         connected = (fx.ST / "instagram.json").exists()
         msg = "Connected, but no synced reel insights yet. Run scripts/insights.py sync or wait for the worker's scheduled sync." if connected else "Instagram analytics are not connected. Run: .venv/bin/python scripts/insights.py setup <ACCESS_TOKEN>. The dashboard never displays the token."
         return f'<div class="section-head"><div><h2>Analytics</h2><p>Views, watch time, skip rate, shares and saves.</p></div></div><div class="empty">{E(msg)}</div>'
+    covers = {}
+    for v in finished_videos():
+        c = v.with_suffix(".cover.jpg")
+        if c.exists():
+            covers.setdefault(v.stem, c)
+    synced = max((str(r.get("synced") or "") for r in rows), default="")
+    total_views = sum(r["views"] for r in rows)
+    kpis = [("Reels tracked", len(rows)), ("Total views", f"{total_views:,}"), ("Median views", f'{median([r["views"] for r in rows]):.0f}'),
+            ("Avg watch", f'{avg([r["avg_watch"] for r in rows]):.1f}s'),
+            ("Avg skip", f'{avg([r["skip"] for r in rows if r["skip"] is not None]):.0f}%' if any(r["skip"] is not None for r in rows) else "—"),
+            ("Shares · saves", f'{sum(r["shares"] for r in rows)} · {sum(r["saves"] for r in rows)}')]
+    kpi_html = '<div class="kpi-row">' + "".join(f'<div class="genre-stat"><b>{E(str(v))}</b><span>{E(k)}</span></div>' for k, v in kpis) + "</div>"
+    by_genre = {}
+    for r in rows:
+        if r["genre"] and r["genre"] != "?":
+            by_genre.setdefault(r["genre"], []).append(r)
+    ranked = sorted(((g, avg([x["views"] for x in rs]), avg([x["skip"] for x in rs if x["skip"] is not None]), len(rs)) for g, rs in by_genre.items()), key=lambda t: -(t[1] or 0))
+    gmax = max([t[1] or 0 for t in ranked] + [1])
+    genre_html = ""
+    if ranked:
+        genre_html = '<div class="card genre-rank"><h3>Best genres · average views per reel</h3>' + "".join(
+            f'<div class="grow"><span class="gname">{E(g)} <span class="tiny muted">×{n}</span></span><div class="bar"><i style="width:{int(100 * (v or 0) / gmax)}%"></i></div><b>{v:.0f}</b><span class="tiny muted">{"skip " + format(sk, ".0f") + "%" if sk is not None else ""}</span></div>'
+            for g, v, sk, n in ranked[:10]) + "</div>"
     max_views = max(1, max(r["views"] for r in rows))
     tr = []
     for r in rows:
-        watch = "—" if r["watch_pct"] is None else f'{r["watch_pct"]:.0f}%'
-        skip = "—" if r["skip"] is None else f'{float(r["skip"]):.1f}%'
-        title = safe_link(r["permalink"]) if r.get("permalink") else E(r["title"])
-        tr.append(f'<tr><td><b>{E(r["title"][:90])}</b>{f'<div class="tiny muted">IG: “{E(r["caption"][:90])}”</div>' if r.get("caption") and not r["slug"].startswith("ig-") else ""}<div class="tiny muted">{kind_badge(r.get("kind"))} {E(r["slug"])} · {E(r["genre"])} · synced {E(str(r.get("synced") or ""))}</div></td><td><b>{r["views"]}</b><div class="bar"><i style="width:{int(100*r["views"]/max_views)}%"></i></div></td><td>{r["avg_watch"]:.1f}s<br><span class="tiny muted">{watch} watched</span></td><td>{skip}</td><td>{r["shares"]}</td><td>{r["saves"]}</td><td>{title}</td></tr>')
-    return '<div class="section-head"><div><h2>Analytics</h2><p>Sorted by views. Higher saves/shares usually mean topics worth repeating.</p></div></div><div class="card table-scroll"><table class="analytics-table"><tr><th>Reel</th><th>Views</th><th>Avg watch</th><th>Skip</th><th>Shares</th><th>Saves</th><th>Post</th></tr>' + "".join(tr) + '</table></div>'
+        watch = "" if r["watch_pct"] is None else f'{r["watch_pct"]:.0f}% of reel'
+        skip = "—" if r["skip"] is None else f'{float(r["skip"]):.0f}%'
+        link = f'<a class="btn ghost open-btn" href="{E(r["permalink"], quote=True)}" target="_blank" rel="noopener">Open ↗</a>' if r.get("permalink") and str(r["permalink"]).startswith("https://") else ""
+        cover = covers.get(r["slug"])
+        thumb = f'<img class="a-thumb" loading="lazy" src="{rel_media("out", cover)}" alt="">' if cover else '<div class="a-thumb ph"></div>'
+        cap = f'<div class="tiny muted clamp">“{E(r["caption"][:110])}”</div>' if r.get("caption") and not r["slug"].startswith("ig-") else ""
+        meta = f'{kind_badge(r.get("kind"))} <span class="tiny muted">{E(r["genre"]) if r["genre"] != "?" else "posted by hand"}</span>'
+        tr.append(f'<tr><td><div class="a-reel">{thumb}<div><b>{E(r["title"][:90])}</b>{cap}<div>{meta}</div></div></div></td><td><b>{r["views"]}</b><div class="bar"><i style="width:{int(100*r["views"]/max_views)}%"></i></div></td><td>{r["avg_watch"]:.1f}s<div class="tiny muted">{watch}</div></td><td>{skip}</td><td>{r["shares"]}</td><td>{r["saves"]}</td><td>{link}</td></tr>')
+    head = f'<div class="section-head"><div><h2>Analytics</h2><p>Sorted by views · synced {E(synced)}. Higher saves/shares usually mean topics worth repeating.</p></div></div>'
+    return head + kpi_html + genre_html + '<div class="card table-scroll"><table class="analytics-table"><tr><th>Reel</th><th>Views</th><th>Avg watch</th><th>Skip</th><th>Shares</th><th>Saves</th><th></th></tr>' + "".join(tr) + '</table></div>'
 
 
 def fmt_metric(v, suffix=""):
@@ -1119,17 +1226,40 @@ def render_needs():
 def render_lanes():
     progress = fx._read_json(fx.PROG, {})
     counts = counts_snapshot()
-    scouts = []
+    ready_v, working = [], []
     for slug, p in progress.items():
-        if p.get("phase") == "scout":
-            spec, _ = current_spec(slug)
-            total, step = p.get("total") or 0, p.get("step") or 0
+        if p.get("phase") != "scout":
+            continue
+        spec, _ = current_spec(slug)
+        total, step = p.get("total") or 0, p.get("step") or 0
+        if total and step >= total:
+            ready_v.append(f'<li title="{E(slug, quote=True)}">✓ {E(spec.get("title", slug))}</li>')
+        else:
             pct = int(100 * step / total) if total else 10
-            scouts.append(f'<div class="mini-job"><b>{E(spec.get("title", slug))}</b><div class="progress thin" style="margin:7px 0"><i style="width:{pct}%"></i></div><div class="tiny muted">{E(p.get("detail", "fetching photos/footage"))}</div></div>')
+            working.append(f'<div class="mini-job"><b>{E(spec.get("title", slug))}</b><div class="progress thin" style="margin:7px 0"><i style="width:{pct}%"></i></div><div class="tiny muted">{E(p.get("detail", "fetching photos/footage"))}</div></div>')
+    scout = "".join(working[:2])
+    if ready_v:
+        more = f'<li class="muted">+{len(ready_v) - 4} more</li>' if len(ready_v) > 4 else ""
+        scout += f'<div class="mini-job"><span class="badge good">{len(ready_v)} reel{"s" if len(ready_v) != 1 else ""} · visuals ready</span><ul class="ready-list">{"".join(ready_v[:4])}{more}</ul></div>'
+    if not scout:
+        scout = '<div class="empty small">No background scouting right now.</div>'
     current = queue_specs("producing")[:1] or queue_specs("finishing")[:1]
-    studio = '<div class="mini-job"><b>' + E(current[0].get("title", current[0].get("slug", "current reel"))) + '</b><div class="tiny muted">visuals → AI motion → render, one heavy Mac job at a time</div></div>' if current else '<div class="empty small">Studio lane is idle until the next approved reel starts.</div>'
-    wait = f'{counts.get("proposed",0)+counts.get("revise",0)} ideas · {counts.get("review",0)} image checks'
-    return '<div class="section-head home-section"><div><h2>Parallel lanes</h2><p>Waiting for you never blocks scouting or the current studio job.</p></div></div><div class="lane-grid"><div class="lane-card"><h3>① 🧠 Brain</h3><p class="small muted">Copilot, hourly — writes new ideas.</p><div class="badge">' + str(counts.get("proposed",0)) + ' waiting</div></div><div class="lane-card"><h3>② 🛰 Scout lane</h3><p class="small muted">Network work runs in parallel for next reels.</p><div class="mini-progress">' + (''.join(scouts[:4]) if scouts else '<div class="empty small">No background scouting right now.</div>') + '</div></div><div class="lane-card"><h3>③ 🎨 Studio lane</h3><p class="small muted">One heavy job at a time on the Mac.</p>' + studio + '</div><div class="lane-card"><h3>④ ⏳ Waiting for you</h3><p class="small muted">Approvals wait here; the other lanes keep moving.</p><div class="badge hot">' + E(wait) + '</div></div></div>'
+    if current:
+        cp = progress.get(current[0].get("slug", ""), {})
+        ph = PHASE_LABELS.get(cp.get("phase") or "", (cp.get("phase") or "working").title())
+        studio = f'<div class="mini-job"><b>{E(current[0].get("title", current[0].get("slug", "current reel")))}</b><div class="tiny muted">now: {E(ph)}</div></div>'
+    else:
+        studio = '<div class="empty small">Idle until the next approved reel starts.</div>'
+    ideas = counts.get("proposed", 0) + counts.get("revise", 0)
+    checks = counts.get("review", 0)
+    wait = (f'<button type="button" class="chip hot" data-tab="ideas">{ideas} idea{"s" if ideas != 1 else ""} to approve</button>' if ideas else '<span class="chip good">no ideas waiting</span>') + \
+           (f' <button type="button" class="chip hot" data-tab="home" data-jump="review">{checks} image check{"s" if checks != 1 else ""}</button>' if checks else "")
+    brain = f'<span class="badge">{counts.get("ready", 0) + counts.get("finishing", 0)} approved in queue</span>'
+    return ('<div class="section-head home-section"><div><h2>Parallel lanes</h2><p>Waiting for you never blocks scouting or the current studio job.</p></div></div><div class="lane-grid">'
+            f'<div class="lane-card"><h3>🧠 Brain</h3><p class="small muted">Copilot, hourly — writes new ideas.</p>{brain}</div>'
+            f'<div class="lane-card"><h3>🛰 Scout</h3><p class="small muted">Fetches real photos &amp; footage for upcoming reels, in parallel.</p><div class="mini-progress">{scout}</div></div>'
+            f'<div class="lane-card"><h3>🎨 Studio</h3><p class="small muted">One heavy job at a time: visuals → motion → render.</p>{studio}</div>'
+            f'<div class="lane-card"><h3>⏳ Waiting for you</h3><p class="small muted">Approvals wait here; the other lanes keep moving.</p><div class="chips">{wait}</div></div></div>')
 
 
 def render_system_chips():
@@ -1177,7 +1307,7 @@ NAV_FIX = """
 .carousel-arrow[disabled]{opacity:.3;cursor:default}
 .qa{margin:8px 0;padding:8px 10px;border-radius:12px;font-size:12.5px;border:1px solid var(--line)}.qa ul{margin:6px 0 0;padding-left:18px}
 .ig-btn{background:linear-gradient(90deg,#f58529,#dd2a7b 50%,#8134af);color:#fff;border:0}.ig-post{margin:8px 0;padding:8px 10px;border-radius:12px;font-size:12.5px;border:1px solid var(--line)}.ig-post.ok{background:rgba(119,227,155,.08);border-color:rgba(119,227,155,.35)}.ig-post.busy{background:rgba(120,170,255,.08);border-color:rgba(120,170,255,.4)}.ig-post.warn{background:rgba(255,184,107,.09);border-color:rgba(255,184,107,.45)}
-.qa.ok{background:rgba(119,227,155,.08);border-color:rgba(119,227,155,.35)}.qa.warn{background:rgba(255,184,107,.09);border-color:rgba(255,184,107,.45)}
+.qa.ok{background:rgba(119,227,155,.08);border-color:rgba(119,227,155,.35);color:#d7ffe3}.qa.warn{color:#ffe7c7}.qa.warn{background:rgba(255,184,107,.09);border-color:rgba(255,184,107,.45)}
 .top-performer{margin:8px 0;padding:8px 10px;border:1px solid rgba(255,212,0,.45);background:rgba(255,212,0,.11);border-radius:12px;color:#fff2a1;font-size:12px;font-weight:950}
 .genre-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:16px}.genre-help,.genre-stat{background:rgba(0,0,0,.18);border:1px solid var(--line);border-radius:16px;padding:12px}.genre-help{display:flex;align-items:center;color:#dbe5f5;font-weight:850}.genre-stat b{display:block;font-size:18px;line-height:1.15}.genre-stat span{display:block;color:var(--muted);font-size:11px;font-weight:850;text-transform:uppercase;letter-spacing:.05em;margin-top:3px}.pillar-card{margin-bottom:16px}.pillar-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px}.pillar-head h3{margin:0}.genre-list{display:grid;gap:10px}.genre-row{display:grid;grid-template-columns:minmax(180px,1fr) minmax(360px,1.5fr) auto;gap:12px;align-items:center;padding:12px;border:1px solid var(--line);background:rgba(255,255,255,.032);border-radius:16px}.genre-row.off{opacity:.62;filter:grayscale(.45)}.genre-title{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.genre-title h3{margin:0}.genre-examples{margin-top:5px;color:var(--muted);font-size:12.5px}.genre-note{margin-top:6px;color:#ffd18b;font-size:12px;font-weight:900}.genre-metrics{display:grid;grid-template-columns:repeat(3,minmax(94px,1fr));gap:8px}.genre-metrics .genre-stat{padding:8px;border-radius:12px}.genre-metrics .genre-stat b{font-size:15px}.genre-switch form{display:flex}.toggle.on{background:linear-gradient(135deg,#86f7a9,#38d983);color:#07110b;border-color:#a3ffbd}.toggle.off{background:rgba(255,255,255,.04);color:#a9b4c7}.genre-idea .robot-take{margin:10px 0}.decided-genres{margin-top:14px}.decided-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-top:1px solid var(--line)}.fmt-line{margin:8px 0 6px;font-size:13px;line-height:1.5}.badge.kind{font-weight:900}.badge.kind-footage{border-color:rgba(110,190,255,.45);color:#cfe8ff;background:rgba(110,190,255,.12)}.badge.kind-animated{border-color:rgba(255,170,90,.5);color:#ffe0bf;background:rgba(255,170,90,.13)}.badge.good{border-color:rgba(119,227,155,.35);color:#bcf8cf;background:rgba(119,227,155,.09)}
 @media (max-width:900px){.genre-summary{grid-template-columns:1fr}.genre-row{grid-template-columns:1fr}.genre-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.genre-switch{justify-self:start}}
@@ -1188,7 +1318,23 @@ NAV_FIX = """
               font-size:13px;padding:9px 8px;min-height:40px;flex:none}
   .nav-fade{display:none}
 }
-@media (max-width:520px){ .nav{grid-template-columns:repeat(2,minmax(0,1fr))} }
+@media (max-width:1099px){ .nav{grid-template-columns:repeat(4,minmax(0,1fr))} }
+@media (max-width:760px){ .nav{grid-template-columns:repeat(3,minmax(0,1fr))} .nav button:last-child{grid-column:span 3} }
+@media (max-width:520px){ .nav{grid-template-columns:repeat(2,minmax(0,1fr))} .nav button:last-child{grid-column:span 2} }
+html,body{min-height:100%}body{min-height:100vh;background-attachment:fixed}
+.lane-card,.lane-grid>*,.hero>*,.hero-side>*,.qbody,.reel-body{min-width:0}.lane-card{overflow:hidden}.lane-card h3{margin:0 0 4px}.mini-job{max-width:100%;overflow:hidden}.mini-job .tiny{overflow-wrap:anywhere}
+.ready-list{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:4px;font-size:12.5px}.ready-list li{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#d6e0ef}
+.lane-card .chips .chip{cursor:pointer;min-height:28px}
+.hero-main{display:flex;flex-direction:column}.kv.kv-2{grid-template-columns:repeat(2,minmax(0,1fr));margin-top:6px}.kv.kv-2 b{font-size:16px}
+.strip-head{margin:16px 0 8px}.scene-strip{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px}.strip-tile{position:relative;aspect-ratio:9/16;border-radius:12px;overflow:hidden;border:1px solid var(--line);background:#080b10}.strip-tile img{width:100%;height:100%;object-fit:cover;display:block}.strip-ph{display:grid;place-items:center;height:100%;color:var(--muted)}.strip-n{position:absolute;top:5px;left:5px;background:rgba(0,0,0,.65);border-radius:999px;font-size:10px;font-weight:950;padding:1px 6px}.strip-meta{position:absolute;left:0;right:0;bottom:0;padding:12px 5px 4px;font-size:10px;font-weight:900;background:linear-gradient(transparent,rgba(0,0,0,.85));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.genre-mix{margin:-4px 0 12px}.queue-more{margin-top:2px}.queue-more>summary,.caption-det>summary{cursor:pointer;color:var(--cyan);font-weight:900;padding:8px 2px;list-style:none}.queue-more>summary::-webkit-details-marker,.caption-det>summary::-webkit-details-marker{display:none}.queue-more>summary:before,.caption-det>summary:before{content:"▸ "}.queue-more[open]>summary:before,.caption-det[open]>summary:before{content:"▾ "}.queue-more .queue-list{margin-top:6px}
+.qa>summary{cursor:pointer;list-style:none}.qa>summary::-webkit-details-marker{display:none}
+.lib-filter{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:-4px 0 14px}.lib-filter button{min-height:34px;padding:6px 12px}.lib-filter button.on{background:rgba(255,212,0,.14);border-color:var(--yellow);color:#fff4a8}
+.kpi-row{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin-bottom:14px}.kpi-row .genre-stat b{font-size:20px}
+.genre-rank{margin-bottom:14px}.grow{display:grid;grid-template-columns:minmax(120px,220px) minmax(0,1fr) 48px 70px;gap:10px;align-items:center;padding:5px 0}.gname{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:800;font-size:13px}.grow b{text-align:right}
+.a-reel{display:flex;gap:10px;align-items:center;min-width:0}.a-thumb{width:38px;height:66px;flex:none;border-radius:8px;object-fit:cover;border:1px solid var(--line)}.a-thumb.ph{background:linear-gradient(135deg,rgba(255,212,0,.12),rgba(58,214,255,.11))}.clamp{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.open-btn{min-height:30px;padding:5px 10px;font-size:12px;white-space:nowrap}
+@media (max-width:1100px){.kpi-row{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:680px){.kpi-row{grid-template-columns:repeat(2,minmax(0,1fr))}.grow{grid-template-columns:minmax(0,1fr) 70px 40px}.grow .bar+b+span{display:none}.grow .bar{display:none}.grow .tiny:last-child{display:none}.scene-strip{grid-template-columns:repeat(4,minmax(0,1fr))}}
 """
 
 ROADMAP_VOTES = fx.ST / "roadmap_votes.json"
