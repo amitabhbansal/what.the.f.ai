@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CACHE = ROOT / "factory" / "state" / "trends.json"
-UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) what.the.f.ai trend radar"
+UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) content-factory trend radar"
 
 FEEDS = {
     "ScienceDaily": "https://www.sciencedaily.com/rss/top/science.xml",

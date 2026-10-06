@@ -1,7 +1,11 @@
-# what.the.f.ai — AI content factory 🤖🎬
+# Local AI content factory 🤖🎬
 
 A free, fully local machine that **researches, writes, illustrates, voices and renders Instagram Reels** for
-[@what.the.f.ai](https://instagram.com/what.the.f.ai) — weird animals, space and history facts, 30–40 seconds each.
+**your own** fact page — weird animals, space and history facts, 30–40 seconds each.
+
+> **Your brand, not ours.** This project was built for the Instagram page @what.the.f.ai. That name, handle, logo and
+> robot mascot artwork are **not** part of this repo and are not licensed for reuse — see
+> [Your brand](#-your-brand-name-handle-logo). The installer asks for **your** page name and @handle.
 
 - **You only do 3 things:** approve ideas, (optionally) glance at images, post the finished reels.
 - **Costs nothing.** Everything runs on your own computer (**Mac or Windows**). Ideas come from a scheduled GitHub
@@ -88,7 +92,7 @@ Afterwards: **`Start Factory.command`** starts it again (e.g. after a restart) a
 ## 🪟 Install on Windows — no command-line skills needed
 
 1. On GitHub (logged in) open this repo → green **Code** button → **Download ZIP**. In *Downloads*, right-click
-   the ZIP → **Extract All…** → choose a short path such as `C:\what.the.f.ai` (avoid OneDrive-synced folders —
+   the ZIP → **Extract All…** → choose a short path such as `C:\content-factory` (avoid OneDrive-synced folders —
    the models are big).
 2. Open the folder and **double-click `Install.bat`**.
    - If Windows shows *"Windows protected your PC"*: click **More info** → **Run anyway**.
@@ -158,8 +162,8 @@ When it finishes, run the 2 lines it prints under **"Next steps"** (they add `br
 ```bash
 brew install gh
 gh auth login            # choose: GitHub.com → HTTPS → Login with a web browser
-gh repo clone amitabhbansal/what.the.f.ai ~/what.the.f.ai
-cd ~/what.the.f.ai
+gh repo clone amitabhbansal/what.the.f.ai ~/content-factory
+cd ~/content-factory
 ```
 
 **3. Give it your Hugging Face token** (the AI video model, LTX-2.5, is free but gated) — see
@@ -171,7 +175,7 @@ cd ~/what.the.f.ai
 ```
 - It picks the tier for your Mac automatically (choose one with `./setup.sh --tier lite|standard|max`).
 - Takes 30–90 minutes, mostly downloading AI models (~12–55 GB by tier). You can leave it running.
-- At the end it asks for your **Pixabay key** — see [Free keys](#-free-keys) (or press Enter and add it later).
+- At the end it asks for your **page name + @handle** ([Your brand](#-your-brand-name-handle-logo)) and your **Pixabay key** — see [Free keys](#-free-keys) (or press Enter and add it later).
 - Short on disk or RAM? Use `./setup.sh --tier standard` (no AI video clips) or `--tier lite`.
 - Check what's installed any time: `./setup.sh --check`
 
@@ -183,7 +187,7 @@ Open the dashboard: **http://127.0.0.1:8765**
 
 **6. Turn on the brain** (the agents that write ideas) — **no Copilot?** use
 [Ideas from ChatGPT](#-ideas-from-chatgpt-no-copilot-needed) instead and skip this step.
-Open the `~/what.the.f.ai` folder in **VS Code**, open **Copilot Chat** and type:
+Open the `~/content-factory` folder in **VS Code**, open **Copilot Chat** and type:
 > set up the automations
 
 Copilot creates two scheduled automations: **Content Factory Brain** (hourly, proposes new ideas) and
@@ -357,6 +361,28 @@ factory/state/coverr.key      output/            (finished reels, optional)
 | Factory stops overnight / jobs take hours | Keep the Mac plugged in and the **lid open** (the display may turn off). The factory keeps the Mac awake itself, but closing a MacBook lid always sleeps it; look for “💤 the Mac slept” in the log |
 
 ---
+
+## 🎨 Your brand (name, handle, logo)
+
+Every reel carries a small watermark (your mark + @handle), a series tag on the hook and your badge on the cover.
+They come from `factory/brain/brand.json` and `assets/brand/` — both are **git-ignored**, so they stay on your
+computer and are never uploaded.
+
+1. Set your page once (the installer asks too):
+   ```bash
+   .venv/bin/python scripts/factory.py brand "Space Facts Daily" "@space.facts.daily" "#3AA0FF" "SPACE FACT"
+   ```
+   (Windows: `.venv\Scripts\python.exe` instead of `.venv/bin/python`.) Colour and series tag are optional.
+   Run `factory.py brand` with no arguments to see the current brand.
+2. Simple initials logos are drawn for you. Replace them with your own art whenever you like (same file names):
+   `assets/brand/mark.png` (square, ~256 px — watermark + dashboard icon), `badge.png` (round, ~512 px — covers),
+   `logo.png` (square, ~768 px).
+3. `factory/brain/STRATEGY.md` (your content strategy) starts from `STRATEGY.example.md`; the Strategist agent
+   rewrites it from your analytics.
+
+**Trademark notice:** "what.the.f.ai", "WTF AI", the @what.the.f.ai handle, its logos, badge and robot mascot artwork
+belong to the original author and are not covered by any licence of this repository. Don't publish content under
+that name or with that artwork — use your own brand.
 
 ## 📜 Credits & licences
 Renderer and skills: [HyperFrames](https://github.com/heygen-com/hyperframes) (Apache-2.0, vendored in

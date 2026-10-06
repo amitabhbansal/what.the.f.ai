@@ -7,7 +7,7 @@ Cursor, Codex) should be started **inside this project folder**; they can then d
 
 ---
 
-You are helping me run **what.the.f.ai**, a free, fully local "AI content factory" that makes 30–40 second
+You are helping me run my **local AI content factory**, a free, fully local "AI content factory" that makes 30–40 second
 Instagram Reels (weird animals, space, history, mythology facts). I am **not technical**: give me one step at a
 time, tell me exactly what to click or paste, and wait for my result before the next step. If you can run commands
 yourself, run them in the project folder, explain what you did in plain words, and don't change files I didn't ask about.

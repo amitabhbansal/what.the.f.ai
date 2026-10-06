@@ -11,8 +11,10 @@ appear as big karaoke captions in the centre-lower safe band (caption skin below
 import html, json, re, subprocess
 
 import pathlib
-BRAND_FILE = pathlib.Path(__file__).resolve().parent.parent / "factory" / "brain" / "brand.json"
-BRAND = json.loads(BRAND_FILE.read_text()) if BRAND_FILE.exists() else {}
+import sys
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import brandkit  # noqa: E402
+BRAND = brandkit.load()  # your page's handle / colour / logo (brand.json — git-ignored, see scripts/brandkit.py)
 W, H = 1080, 1920
 SAFE_TOP, SAFE_LEFT, SAFE_RIGHT = 270, 72, 150
 E = html.escape

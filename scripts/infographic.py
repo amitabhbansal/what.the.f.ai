@@ -26,8 +26,8 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 NM = ROOT / "node_modules"
 sys.path.insert(0, str(ROOT / "scripts"))
-BRAND = json.loads((ROOT / "factory" / "brain" / "brand.json").read_text()) \
-    if (ROOT / "factory" / "brain" / "brand.json").exists() else {}
+import brandkit
+BRAND = brandkit.load()
 ACCENT = BRAND.get("accent") or "#FFD400"
 KINDS = ("map", "chart", "scale", "timeline")
 ASSET_DIR = ROOT / "assets" / "infographic"

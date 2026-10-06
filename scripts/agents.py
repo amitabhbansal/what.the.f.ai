@@ -324,7 +324,10 @@ List concrete problems only if you actually see them: unreadable or overlapping 
 visuals that don't match the topic, AI glitches (warped faces/hands/objects), ugly/blurry/low-res frames, black or
 empty frames, the same picture repeated too often, inconsistent style, frames where the headline's subject is missing
 (e.g. "its eyes" over plain water), screen recordings / software panels / graphs / split screens instead of a clean
-camera image. Any one such frame caps the score at 6. Score 0-10 (8+ = ready to post). Reply as JSON."""
+camera image. Any one such frame caps the score at 6. Score 0-10 (8+ = ready to post). Reply as JSON.
+NOT problems (by design): the bottom captions show the spoken words 1–4 at a time, so a short fragment such as
+"MINUTES A" or "IT" is normal; a headline may be caught mid fade/slide-in; a chart or map scene may have a dark
+background. Only flag text that is really clipped by the frame edge or covered by other text."""
     try:
         r = json.loads(_chat(prompt, img, REEL_SCHEMA, timeout=420))
         return {"score": r["score"], "problems": [p[:140] for p in r["problems"]][:6], "best_part": r["best_part"][:140]}

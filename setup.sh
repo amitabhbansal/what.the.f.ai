@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# what.the.f.ai content factory — one-command setup for a Mac with Apple Silicon.
+# Content factory — one-command setup for a Mac with Apple Silicon.
 #   ./setup.sh                   install for this Mac's recommended tier (safe to re-run; skips what is already there)
 #   ./setup.sh --tier lite       8 GB Macs: 1 image model, small Art Director, no AI video / music   (~12 GB disk)
 #   ./setup.sh --tier standard   12 GB+: both image models, AI music, no AI video clips             (~30 GB disk)
@@ -84,7 +84,7 @@ if [ "$CHECK_ONLY" = 1 ]; then check; exit $?; fi
 [ "$(uname -s)" = "Darwin" ] && [ "$(uname -m)" = "arm64" ] || die "This factory needs a Mac with Apple Silicon (M1–M5)."
 free_gb=$(df -g "$ROOT" | awk 'NR==2{print $4}')
 need_gb=14; [ "$TIER" = standard ] && need_gb=32; [ "$TIER" = max ] && need_gb=62
-bold "what.the.f.ai factory setup — tier: $TIER  (RAM ${ram_gb} GB · free disk ${free_gb} GB · needs ~${need_gb} GB)"
+bold "Content factory setup — tier: $TIER  (RAM ${ram_gb} GB · free disk ${free_gb} GB · needs ~${need_gb} GB)"
 [ "$TIER" = max ] && [ "$ram_gb" -lt 16 ] && echo "  ⚠️  Less than 16 GB RAM: the max tier will be very slow; consider --tier standard."
 [ "$free_gb" -lt "$need_gb" ] && die "Not enough free disk space (${free_gb} GB free, ~${need_gb} GB needed)."
 
@@ -193,6 +193,18 @@ if [ ! -s factory/state/pixabay.key ] && [ -t 0 ]; then
   read -r key || true
   [ -n "${key:-}" ] && { printf "%s" "$key" > factory/state/pixabay.key; chmod 600 factory/state/pixabay.key; ok "Pixabay key saved"; }
 fi
+if [ ! -s factory/brain/brand.json ] && [ -t 0 ]; then
+  echo "  Your page's name (e.g. Space Facts Daily) — press Enter to set it later:"
+  read -r bname || true
+  if [ -n "${bname:-}" ]; then
+    echo "  Your Instagram @handle (e.g. @space.facts.daily):"
+    read -r bhandle || true
+    .venv/bin/python scripts/factory.py brand "$bname" "${bhandle:-@your.handle}" | sed 's/^/  /'
+  fi
+fi
+.venv/bin/python -c "import sys; sys.path.insert(0, 'scripts'); import brandkit; brandkit.ensure()" 2>/dev/null || true
+grep -q '"@your.handle"' factory/brain/brand.json 2>/dev/null \
+  && miss "brand not set yet — run: .venv/bin/python scripts/factory.py brand \"My Page\" \"@my.handle\""
 
 check
 bold "Done. Start the factory with:   .venv/bin/python scripts/factory.py resume"

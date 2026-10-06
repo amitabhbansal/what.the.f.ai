@@ -25,3 +25,8 @@ __pycache__/
 .playwright-mcp/
 carousel-test/
 bakeoff/
+
+# ── your brand (stays on your computer; see README → Your brand) ──
+factory/brain/brand.json
+factory/brain/STRATEGY.md
+assets/brand/

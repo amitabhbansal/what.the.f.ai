@@ -198,7 +198,7 @@ Writing rules (the validator enforces most of them):
 - `pinned_comment` (optional but recommended): a comment the owner pins after posting that invites replies
   (a guess, an opinion, "Part 2?") — no engagement bait like "comment YES".
 - `series_tag` (optional): use for a named series, e.g. "ANIMALS THAT SHOULDN'T EXIST · PT 2" (otherwise the
-  reel shows "WTF FACT").
+  reel shows the brand.json series tag).
 - `stock` (optional): a 1–8 word **free stock-photo search query** (e.g. "flamingo standing in water",
   "full moon over ocean", "goosebumps on arm close up"). Use it whenever the scene shows a **real, specific thing**
   — an actual species, food, place, landmark, object, natural phenomenon — because a real photo is more

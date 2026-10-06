@@ -1,7 +1,7 @@
 {
-  "name": "what-the-f-ai",
+  "name": "local-content-factory",
   "version": "1.0.0",
-  "description": "Local AI content factory for Instagram Reels (@what.the.f.ai)",
+  "description": "Local AI content factory for Instagram Reels",
   "scripts": {
     "setup": "./setup.sh",
     "start": ".venv/bin/python scripts/factory.py resume"

@@ -25,16 +25,8 @@ BRAND_PATH = ROOT / "factory" / "brain" / "brand.json"
 
 
 def _load_brand() -> dict:
-    try:
-        return json.loads(BRAND_PATH.read_text(encoding="utf-8"))
-    except Exception:
-        return {
-            "handle": "@what.the.f.ai",
-            "accent": "#FFD400",
-            "series_tag": "WTF FACT",
-            "mark": "assets/brand/mark.png",
-            "badge": "assets/brand/badge.png",
-        }
+    import brandkit
+    return brandkit.load()
 
 
 def _hex(color: str, default: tuple[int, int, int] = (255, 212, 0)) -> tuple[int, int, int]:
@@ -311,7 +303,7 @@ def _draw_handle(draw: ImageDraw.ImageDraw, base: Image.Image, brand: dict, y: i
     mark = _load_logo(brand, "mark", 54)
     _paste_logo(base, mark, (MARGIN, y))
     handle_font = _font(26, "bold")
-    handle = _safe_text(brand.get("handle") or "@what.the.f.ai")
+    handle = _safe_text(brand.get("handle") or "@your.handle")
     draw.text((MARGIN + 70, y + 11), handle, font=handle_font, fill=(245, 245, 245))
     draw.ellipse((MARGIN + 42, y + 42, MARGIN + 52, y + 52), fill=accent)
 
@@ -342,7 +334,7 @@ def _draw_cover(
 
     draw = ImageDraw.Draw(base)
     chip_font = _font(26, "black")
-    _pill(draw, (MARGIN, 72), _safe_text(brand.get("series_tag") or "WTF FACT"), chip_font, accent + (255,), (0, 0, 0))
+    _pill(draw, (MARGIN, 72), _safe_text(brand.get("series_tag") or "FACT"), chip_font, accent + (255,), (0, 0, 0))
 
     title = (_safe_text(scene.get("text")) or _safe_text(spec.get("title"))).upper()
     hi = _safe_text(scene.get("hi"))
@@ -411,7 +403,7 @@ def _draw_fact_slide(
     draw.rounded_rectangle((MARGIN, CARD_Y + 38, MARGIN + 118, CARD_Y + 46), 4, fill=accent)
 
     chip_font = _font(20, "black")
-    draw.text((MARGIN, CARD_Y + 66), _safe_text(brand.get("series_tag") or "WTF FACT"), font=chip_font, fill=accent)
+    draw.text((MARGIN, CARD_Y + 66), _safe_text(brand.get("series_tag") or "FACT"), font=chip_font, fill=accent)
 
     title = _safe_text(scene.get("text")).upper()
     hi = _safe_text(scene.get("hi")).upper()
@@ -442,7 +434,7 @@ def _draw_fact_slide(
     bottom_y = H - 88
     _paste_logo(base, mark, (MARGIN, bottom_y))
     small = _font(22, "bold")
-    draw.text((MARGIN + 54, bottom_y + 9), _safe_text(brand.get("handle") or "@what.the.f.ai"), font=small, fill=(178, 181, 188))
+    draw.text((MARGIN + 54, bottom_y + 9), _safe_text(brand.get("handle") or "@your.handle"), font=small, fill=(178, 181, 188))
     return base
 
 
@@ -499,7 +491,7 @@ def _draw_final_slide(spec: dict, brand: dict, accent: tuple[int, int, int]) -> 
                 _draw_envelope(draw, x + line_w + icon_gap, y + 4, icon_size, accent)
             y += line_height
     follow_font = _font(32, "bold")
-    follow = f"Follow {_safe_text(brand.get('handle') or '@what.the.f.ai')} for daily WTF facts"
+    follow = f"Follow {_safe_text(brand.get('handle') or '@your.handle')} for a new fact every day"
     follow_lines = _wrap_text(draw, follow, follow_font, W - MARGIN * 2, max_lines=2)
     y += 42
     _draw_plain_lines(
@@ -514,7 +506,7 @@ def _draw_final_slide(spec: dict, brand: dict, accent: tuple[int, int, int]) -> 
     )
 
     footer = _font(22, "bold")
-    draw.text((MARGIN, H - 104), _safe_text(brand.get("series_tag") or "WTF FACT"), font=footer, fill=(255, 255, 255, 190))
+    draw.text((MARGIN, H - 104), _safe_text(brand.get("series_tag") or "FACT"), font=footer, fill=(255, 255, 255, 190))
     tw = _text_w(draw, "SAVE • SHARE • FOLLOW", footer)
     draw.text((W - MARGIN - tw, H - 104), "SAVE • SHARE • FOLLOW", font=footer, fill=(255, 255, 255, 190))
     return base
@@ -546,7 +538,7 @@ def _write_jpeg(path: Path, image: Image.Image) -> None:
 
 
 def _caption(spec: dict) -> str:
-    first = _safe_text(spec.get("caption") or spec.get("title") or "A WTF fact you need to see.")
+    first = _safe_text(spec.get("caption") or spec.get("title") or "A fact you need to see.")
     first = first.splitlines()[0].strip()
     teaser = _safe_text(spec.get("pitch"))
     if teaser:

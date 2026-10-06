@@ -315,11 +315,24 @@ def sync():
                       "title": h.get("title", (m.get("caption") or "")[:80]), "genre": h.get("genre", spec_genre),
                       "kind": kind_of(slug) if not slug.startswith("ig-") else ("live" if (m.get("timestamp") or "") < ANIM_START else "?"),
                       "seconds": h.get("seconds"), "metrics": met, "synced": time.strftime("%Y-%m-%d %H:%M"),
-                      "match": how, "caption": (m.get("caption") or "")[:160]}
+                      "match": how, "caption": (m.get("caption") or "")[:160], "thumb": m.get("thumbnail_url")}
         n += 1
     DATA.write_text(json.dumps(data, indent=1))
+    _snapshot(data)
     print(f"✓ synced {n} reel(s)")
     return n
+
+
+def _snapshot(data):
+    """Append one compact views snapshot per sync (kept ~30 days) so the dashboard can show growth."""
+    hist = ST / "insights_history.jsonl"
+    now = time.time()
+    line = {"ts": int(now), "v": {d["media_id"]: (d.get("metrics") or {}).get("views") or 0 for d in data.values() if d.get("media_id")}}
+    try:
+        keep = [l for l in hist.read_text().splitlines() if l.strip() and json.loads(l).get("ts", 0) > now - 30 * 86400]
+    except (OSError, ValueError):
+        keep = []
+    hist.write_text("\n".join(keep + [json.dumps(line)]) + "\n")
 
 
 def report(top=8):

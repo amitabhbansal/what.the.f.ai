@@ -1,4 +1,4 @@
-# what.the.f.ai content factory - Windows installer.
+# Content factory - Windows installer.
 # Easiest: double-click "Install.bat" (it runs this file). Safe to re-run: finished steps are skipped,
 # interrupted downloads resume.
 #   powershell -ExecutionPolicy Bypass -File setup.ps1                 # install (asks which tier)
@@ -109,6 +109,15 @@ if (-not (Test-Path factory\state\pixabay.key)) {
   $key = Read-Host "  Paste your free Pixabay API key (pixabay.com/api/docs - real photos + stock footage), or press Enter to skip"
   if ($key) { Set-Content -NoNewline -Path factory\state\pixabay.key -Value $key.Trim(); Ok "Pixabay key saved" }
 }
+if (-not (Test-Path factory\brain\brand.json)) {
+  $bname = Read-Host "  Your page's name (e.g. Space Facts Daily), or press Enter to set it later"
+  if ($bname) {
+    $bhandle = Read-Host "  Your Instagram @handle (e.g. @space.facts.daily)"
+    if (-not $bhandle) { $bhandle = "@your.handle" }
+    & $Py scripts\factory.py brand "$bname" "$bhandle"
+  }
+}
+& $Py -c "import sys; sys.path.insert(0, 'scripts'); import brandkit; brandkit.ensure()"
 $env:HYPERFRAMES_PYTHON = $Py
 npx.cmd hyperframes tts "Setup check." --voice af_heart --output "$Root\factory\state\setup-check.wav" | Out-Null
 if ($LASTEXITCODE) { Miss "voice model will download on the first video" } else { Ok "voice (Kokoro) works" }

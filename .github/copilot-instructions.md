@@ -1,4 +1,8 @@
-# what.the.f.ai — local content factory
+# Local content factory
+
+The page's name, @handle, colour and logos are the owner's own brand: `factory/brain/brand.json` + `assets/brand/`
+(git-ignored; set with `factory.py brand "Name" "@handle"`, module `scripts/brandkit.py`). Never hard-code a page
+name or handle in code or docs — read it from brand.json.
 
 This folder runs an autonomous short-video factory (free, local stack: HyperFrames + Kokoro TTS + Z-Image Turbo /
 FLUX.2 Klein images + LTX-2.5 motion clips, ideas/research by a scheduled Copilot agent). Install with `./setup.sh`
@@ -25,7 +29,7 @@ Brain once (runAutomation) and confirm both are listed.
 
 ## Unattended running (watchdog)
 
-A launchd agent (`ai.whatthef.factory-watchdog`, installed with `factory.py install-watchdog`, removed with
+A launchd agent (`ai.contentfactory.watchdog`, installed with `factory.py install-watchdog`, removed with
 `uninstall-watchdog`) runs `factory.py watchdog` at login and every 5 min: it restarts the dashboard, Ollama and the
 worker if they died (crash, reboot). It never un-pauses — Pause/Resume on the dashboard stays in charge.
 
@@ -124,7 +128,11 @@ Z-Image (`scripts/anim_assets.py`, cut-outs self-checked and redrawn), then goes
   Art Director scores, real-photo and moving-scene share, source hit rates, judge timeouts, stuck jobs, disk, alerts.
 - `factory/state/runs.jsonl` — one report per reel (timings, providers, scores, outcome, reason/error).
 - `factory/state/errors.log` — full tracebacks; `events.log` — one line per event (rotated at 5 MB, 3 kept).
-- Failed jobs are retried once automatically; the quality gate drops reels whose visuals stay weak after every
+- Reliability: the worker loop never dies (errors are logged, it backs off and continues), re-execs itself between jobs
+  when `scripts/*.py` change, and writes a heartbeat (`factory/state/worker.beat`); the watchdog kills a worker frozen
+  >3 h — the reel gets one more try, a second freeze skips it. Optional steps (music, motion, infographics, parallax,
+  enhance) degrade to the plain version instead of failing the reel. `factory.py requa <slug…>` re-runs the final QA.
+- Failed jobs are retried once automatically (sent to the back of the queue); the quality gate drops reels whose visuals stay weak after every
   fallback (reason in `factory/queue/declined/<slug>.reason.txt`, the Brain learns from it).
 - When an alert shows a real bug, fix the code, restart the worker (numeric pid from `factory/state/worker.pid`,
   then `factory.py resume`), and commit/push to GitHub.

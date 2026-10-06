@@ -4,7 +4,7 @@ cd "$(dirname "$0")" || exit 1
 for b in /opt/homebrew/bin/brew /usr/local/bin/brew; do [ -x "$b" ] && eval "$("$b" shellenv)"; done
 pause() { echo; read -r -p "Press Enter to close this window… " _; }
 clear
-printf "\033[1mwhat.the.f.ai — installer\033[0m\n\nThis takes 30–90 minutes (mostly downloads). Keep the Mac plugged in and this window open.\n\n"
+printf "\033[1mContent factory — installer\033[0m\n\nThis takes 30–90 minutes (mostly downloads). Keep the Mac plugged in and this window open.\n\n"
 
 if ! command -v brew >/dev/null 2>&1; then
   echo "Step 1: installing Homebrew (Apple's free tool installer). It will ask for your Mac password —"

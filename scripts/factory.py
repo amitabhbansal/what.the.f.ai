@@ -1,9 +1,11 @@
-"""Higgsfield content factory — queue, worker and controls.
+"""Content factory — queue, worker and controls.
 
   .venv/bin/python scripts/factory.py status [--json]   # what's running, queue depth, recent output
   .venv/bin/python scripts/factory.py stop             # pause everything (current heavy step is killed + requeued)
   .venv/bin/python scripts/factory.py resume           # unpause and start the worker if needed
   .venv/bin/python scripts/factory.py doctor           # what this computer can do (tier, models, tools)
+  .venv/bin/python scripts/factory.py brand ["Name" "@handle" [#RRGGBB] ["SERIES TAG"]]   # show / set YOUR page's brand
+  .venv/bin/python scripts/factory.py requa SLUG…      # re-run the final QA on delivered reels (clears false alerts)
   .venv/bin/python scripts/factory.py profile [lite|standard|max]   # show / set the hardware tier
   (Windows: .venv\\Scripts\\python.exe instead of .venv/bin/python)
   .venv/bin/python scripts/factory.py validate FILE    # check a brain-written spec; good → queue/proposed, bad → queue/rejected
@@ -601,6 +603,7 @@ def _run_heavy(cmd, cwd=ROOT, env=None, timeout=None, ignore_pause=False):
                 out.append(o or "")
                 break
             except subprocess.TimeoutExpired:
+                _beat()
                 if PAUSED.exists() and not ignore_pause:
                     plat.kill_tree(p.pid)
                     p.wait()
@@ -1068,7 +1071,12 @@ def run_jobs():
     jobs = sorted((Q / "jobs").glob("*.json"), key=lambda p: p.stat().st_mtime)
     if not jobs:
         return False
-    j = json.loads(jobs[0].read_text())
+    try:
+        j = json.loads(jobs[0].read_text())
+    except Exception as e:  # a corrupt request must not block every other job
+        log(f"  dropped an unreadable review job {jobs[0].name}: {e}")
+        jobs[0].unlink(missing_ok=True)
+        return True
     try:
         if j["type"] == "ai":
             add_ai_candidate(j["slug"], j["idx"], j["prompt"], int(time.time()) % 100000)
@@ -1279,8 +1287,8 @@ def gen_motion(spec):
     ch = choices(slug)
     scenes = review_scenes(spec)
     moving = set()
-    make_infographics(spec, gen, moving)
-    robot_cameos(spec, gen)
+    _optional(f"infographics {slug}", make_infographics, spec, gen, moving)
+    _optional(f"robot cameos {slug}", robot_cameos, spec, gen)
     progress(slug, "video", 0, len(scenes), "placing stock footage")
     used_urls = set()
     for k, i in enumerate(scenes):
@@ -1364,7 +1372,9 @@ def gen_motion(spec):
                 transform.morph(img, after, tr.get("motion") or tr["to"], out)
             else:
                 _ltx(img, prompt, out, sc.get("sound"))
-        except RuntimeError as e:
+        except InterruptedError:
+            raise
+        except Exception as e:
             log(f"  AI clip FAILED {slug}/{'%02d' % i} (still used): {str(e)[-200:]}")
             out.unlink(missing_ok=True)
             continue
@@ -1379,11 +1389,11 @@ def gen_motion(spec):
             continue
         moving.add(i)
         progress(slug, step=k, detail=f"✨ scene {i + 1}: smoothing + sharpening the AI clip (~1.5 min)")
-        enh = enhance_clip(out)
+        enh = _optional(f"enhance {out.name}", enhance_clip, out)
         log(f"  🎬 AI clip {slug}/{'%02d' % i} {time.monotonic() - t:.0f}s ({verdict.get('score')}/10)"
             + (" · smoothed + sharpened" if enh else ""))
     progress(slug, step=len(plan), detail=f"{len(moving)}/{len(scenes)} scenes move")
-    parallax_stills(spec, gen, [i for i in scenes if i not in moving], moving)
+    _optional(f"parallax {slug}", parallax_stills, spec, gen, [i for i in scenes if i not in moving], moving)
     log(f"  🎥 {slug}: {len(moving)}/{len(scenes)} scenes move")
 
 
@@ -1419,7 +1429,9 @@ def real_cutaways(spec):
                 transform.edit(img, r["to"], after)
             progress(slug, "clips", k, len(todo), f"🔁 scene {i + 1}: real-life time-lapse (~8-10 min)")
             transform.morph(img, after, r.get("motion") or r["to"], out)
-        except RuntimeError as e:
+        except InterruptedError:
+            raise
+        except Exception as e:
             log(f"  real cutaway FAILED {slug}/{'%02d' % i} (drawn scene used): {str(e)[-200:]}")
             out.unlink(missing_ok=True)
             img.unlink(missing_ok=True)
@@ -1429,7 +1441,7 @@ def real_cutaways(spec):
             log(f"  real cutaway {slug}/{'%02d' % i} rejected ({verdict['score']}/10: {verdict.get('reason', '')}) — drawn scene used")
             out.unlink(missing_ok=True)
             continue
-        enh = enhance_clip(out)
+        enh = _optional(f"enhance {out.name}", enhance_clip, out)
         log(f"  📷 real cutaway {slug}/{'%02d' % i} {time.monotonic() - t:.0f}s ({verdict.get('score')}/10)"
             + (" · smoothed + sharpened" if enh else ""))
 PARALLAX = True  # remaining still photos get a 2.5D depth camera move (never repaints the photo)
@@ -1631,6 +1643,24 @@ def qa_staging(spec, mp4, qa):
         + (f" · odd: {', '.join(str(x['scene']) for x in bad)}" if bad else ""))
 
 
+def qa_times(slug, dur, n=9):
+    """Moments for the QA grid: spread over the reel but each just before a caption group finishes, so the judge sees
+    settled captions (a word-by-word reveal sampled mid-way looks like broken text: "MINUTES A")."""
+    fr = [0.03 + 0.94 * k / (n - 1) for k in range(n)]
+    try:
+        groups = json.loads((ROOT / "projects" / slug / "caption_groups.json").read_text())["groups"]
+        ends = [g["end"] for g in groups if g.get("end")]
+    except (OSError, ValueError, KeyError, TypeError):
+        ends = []
+    out = []
+    for f in fr:
+        t = f * dur
+        if ends:
+            t = min(ends, key=lambda e: abs(e - t)) - 0.05
+        out.append(round(min(max(t, 0.1), dur - 0.1), 2))
+    return sorted(set(out))
+
+
 def qa_reel(slug, mp4, title):
     """Final QA of a finished reel: technical checks (black/frozen frames, silences, loudness, length) + the Art
     Director's look at 9 frames. Never blocks delivery — problems are logged, saved in runs.jsonl and raised as a
@@ -1646,7 +1676,7 @@ def qa_reel(slug, mp4, title):
     r["seconds"] = round(dur, 1)
     if not 20 <= dur <= 75:
         r["issues"].append(f"length {dur:.0f}s (aim 30–45 s)")
-    black = [float(x) for x in re.findall(r"black_duration:([\d.]+)", ff(vf="blackdetect=d=0.3:pix_th=0.08"))]
+    black = [float(x) for x in re.findall(r"black_duration:([\d.]+)", ff(vf="blackdetect=d=0.6:pix_th=0.08"))]
     if black:
         r["issues"].append(f"{len(black)} black segment(s), longest {max(black):.1f}s")
     frozen = [float(x) for x in re.findall(r"freeze_duration: ([\d.]+)", ff(vf="freezedetect=n=0.001:d=2.5"))]
@@ -1661,10 +1691,10 @@ def qa_reel(slug, mp4, title):
         if not -18 <= r["lufs"] <= -10:
             r["issues"].append(f"loudness {r['lufs']} LUFS (Instagram ≈ -14)")
     grid = mp4.with_suffix(".qa.jpg")
-    sel = "+".join(f"eq(n\\,{int(dur * 30 * k)})" for k in (0.03, 0.14, 0.26, 0.38, 0.5, 0.62, 0.74, 0.86, 0.97))
+    sel = "+".join(f"eq(n\\,{int(t * 30)})" for t in qa_times(slug, dur))
     subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(mp4), "-vf",
-                    f"fps=30,select='{sel}',scale=300:-2,tile=3x3:padding=6", "-frames:v", "1", "-q:v", "3", str(grid)],
-                   capture_output=True)
+                    f"fps=30,select='{sel}',scale=360:-2,tile=3x3:padding=6", "-frames:v", "1", "-q:v", "3", str(grid)],
+                   capture_output=True, timeout=300)
     if grid.exists() and agents.available():
         v = agents.review_reel(grid, title)
         r.update(ai_score=v.get("score"), ai_problems=v.get("problems"), best_part=v.get("best_part"))
@@ -1675,6 +1705,26 @@ def qa_reel(slug, mp4, title):
         + (f" · {'; '.join(r['issues'])}" if r["issues"] else "")
         + (f" · {'; '.join(r.get('ai_problems') or [])[:200]}" if not r["pass"] and r.get("ai_problems") else ""))
     return r
+
+
+def requa(slug):
+    """Re-run the final QA on a delivered reel and replace the qa block of its latest run report."""
+    h = next((x for x in reversed(history()) if x["slug"] == slug), None)
+    mp4 = ROOT / h["file"] if h else None
+    if not mp4 or not mp4.exists():
+        return {"error": "no delivered mp4 for this slug"}
+    spec = ROOT / "specs" / f"{slug}.json"
+    title = json.loads(spec.read_text()).get("title", slug) if spec.exists() else h.get("title", slug)
+    qa = qa_reel(slug, mp4, title)
+    with _plock:
+        rows = [json.loads(l) for l in RUNS.read_text().splitlines() if l.strip()] if RUNS.exists() else []
+        hit = [r for r in rows if r.get("slug") == slug and r.get("outcome") == "done"]
+        if hit:
+            hit[-1]["qa"] = qa
+            tmp = RUNS.with_suffix(".tmp")
+            tmp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+            tmp.replace(RUNS)
+    return qa
 
 
 def quality_gate(spec):
@@ -1722,6 +1772,17 @@ def credits(spec):
     return out
 
 
+def _optional(what, fn, *a):
+    """Run a nice-to-have step; any error is logged and the reel carries on without it (pause still pauses)."""
+    try:
+        return fn(*a)
+    except InterruptedError:
+        raise
+    except Exception as e:
+        log_error(what, e)
+        log(f"⚠ {what} failed ({(str(e).splitlines() or [''])[0][:120]}) — continuing without it")
+
+
 def finish(spec_path):
     """Phase 2 (after the user approved the images): motion clips → build → render → deliver."""
     spec = json.loads(spec_path.read_text())
@@ -1737,8 +1798,8 @@ def finish(spec_path):
     log(f"▶ finishing {slug}")
     if not (ROOT / "projects" / slug / "audio_meta.json").exists():
         run_heavy(mv_cmd() + ["prep", str(sp)], timeout=900)
-    gen_motion(spec)
-    gen_music(spec)
+    _optional(f"motion {slug}", gen_motion, spec)  # a broken motion/music step → the reel keeps its stills / stock bed
+    _optional(f"music {slug}", gen_music, spec)
     progress(slug, "build", 0, 1, "assembling the composition")
     run_heavy(mv_cmd() + ["build", str(sp)], timeout=900)
     progress(slug, "render", 0, 1, "rendering frames + mixing sound")
@@ -1763,10 +1824,10 @@ def finish(spec_path):
             log_error(f"staging qa {slug}", e)
     # carousels are made on demand (dashboard button), mainly for proven top performers — not for every reel
     d = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(day / f"{slug}.mp4")],
-                             capture_output=True, text=True).stdout.strip() or 20)
+                             capture_output=True, text=True, timeout=60).stdout.strip() or 20)
     sel = "+".join(f"eq(n\\,{int(d * 30 * k)})" for k in (0.05, 0.2, 0.35, 0.5, 0.65, 0.8, 0.97))
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(day / f"{slug}.mp4"), "-vf", f"fps=30,select='{sel}',scale=200:-1,tile=7x1",
-                    "-frames:v", "1", str(contact)])
+                    "-frames:v", "1", str(contact)], capture_output=True, timeout=300)
     rows = [l for l in (HIST.read_text().splitlines() if HIST.exists() else [])
             if l.strip() and json.loads(l).get("slug") != slug]  # a re-render replaces the earlier delivery
     rows.append(json.dumps({"slug": slug, "title": spec["title"], "genre": spec["genre"], "date": f"{datetime.date.today()}",
@@ -2085,72 +2146,106 @@ def worker():
         phase.unlink(missing_ok=True)
         shutil.move(str(p), Q / back / p.name)
     oldest = lambda d: sorted((Q / d).glob("*.json"), key=lambda p: p.stat().st_mtime)
-    last_janitor, last_insights = 0, 0
+    timers = {"j": 0, "i": 0}  # last janitor / insights run
+    code0, crashes = _code_sig(), 0
     while True:
-        if time.time() - last_insights > 6 * 3600 and (ST / "instagram.json").exists():
-            last_insights = time.time()
+        try:
+            _beat()
+            if _code_sig() != code0 and not any(ROOT.glob("assets/gen/*/.scouting")):
+                _reexec()  # the code on disk changed → restart between jobs so old + new modules never mix
+            _worker_step(oldest, timers)
+            crashes = 0
+        except SystemExit:
+            raise
+        except Exception as e:  # the loop itself must never die — worst case one reel is skipped
+            crashes += 1
+            log_error("worker loop", e)
+            log(f"⚠ worker hiccup ({str(e)[:120]}) — carrying on")
+            time.sleep(min(60, 5 * crashes))
 
-            def _sync():
-                try:
-                    import insights
-                    insights.sync()
-                except Exception as e:
-                    log(f"insights sync error: {str(e)[:200]}")
-            threading.Thread(target=_sync, daemon=True).start()  # network — never blocks the studio lane
-        if time.time() - last_janitor > 60:
+
+def _code_sig():
+    return max((f.stat().st_mtime for f in (ROOT / "scripts").glob("*.py")), default=0)
+
+
+def _beat():
+    (ST / "worker.beat").write_text(str(time.time()))
+
+
+def _reexec():
+    log("♻ code updated — worker restarting itself to load it")
+    keep_awake(False)
+    sys.stdout.flush()
+    os.execv(sys.executable, [sys.executable, str(pathlib.Path(__file__).resolve()), "worker"])
+
+
+def _worker_step(oldest, t):
+    """One pass of the worker loop: housekeeping, then at most one review job or one reel phase."""
+    if time.time() - t["i"] > 6 * 3600 and (ST / "instagram.json").exists():
+        t["i"] = time.time()
+
+        def _sync():
             try:
-                janitor()
+                import insights
+                insights.sync()
             except Exception as e:
-                log(f"janitor error: {e}")
-            last_janitor = time.time()
-        if PAUSED.exists():
-            keep_awake(False)
-            time.sleep(5)
-            continue
-        keep_awake(any(any((Q / d).glob("*.json")) for d in ("jobs", "finishing", "ready")))
+                log(f"insights sync error: {str(e)[:200]}")
+        threading.Thread(target=_sync, daemon=True).start()  # network — never blocks the studio lane
+    if time.time() - t["j"] > 60:
         try:
-            if run_jobs():  # 1) your image-review requests first
-                continue
-        except InterruptedError:
-            log("⏸ paused during an image job — it will rerun")
-            continue
-        fin, rdy = oldest("finishing"), oldest("ready")
-        if not fin and not rdy:
-            time.sleep(10)
-            continue
-        phase, src = ("finish", fin[0]) if fin else ("stage", rdy[0])  # 2) finish reviewed videos, 3) prepare new ones
-        cur = Q / "producing" / src.name
-        shutil.move(str(src), cur)
-        (Q / "producing" / f"{cur.stem}.phase").write_text(phase)
-        try:
-            if phase == "stage":
-                nxt = stage(cur)
-                shutil.move(str(cur), Q / nxt / cur.name)
-                os.utime(Q / nxt / cur.name)
-            else:
-                finish(cur)
-                shutil.move(str(cur), Q / "done" / cur.name)
-        except InterruptedError:
-            shutil.move(str(cur), Q / ("finishing" if phase == "finish" else "ready") / cur.name)
-            log(f"⏸ paused during {cur.stem} — will continue from where it left off")
+            janitor()
         except Exception as e:
-            log_error(f"{phase} {cur.stem}", e)
-            tries = _read_json(ST / "retries.json", {})
-            first = (str(e).splitlines() or [""])[0][:200]
-            if tries.get(cur.stem, 0) < 1:  # transient trouble (network, timeout, memory) → one automatic retry
-                tries[cur.stem] = tries.get(cur.stem, 0) + 1
-                _write_json(ST / "retries.json", tries)
-                back = Q / ("finishing" if phase == "finish" else "ready") / cur.name
-                shutil.move(str(cur), back)
-                log(f"↻ {cur.stem} hit an error ({first}) — retrying once")
-            else:
-                shutil.move(str(cur), Q / "failed" / cur.name)
-                (Q / "failed" / f"{cur.stem}.errors.txt").write_text(str(e)[-4000:])
-                progress_done(cur.stem, "failed", phase=phase, error=first)
-                log(f"✗ failed {cur.stem}: {first}")
-        finally:
-            if not current.get("exiting"):
-                (Q / "producing" / f"{cur.stem}.phase").unlink(missing_ok=True)
+            log(f"janitor error: {e}")
+        t["j"] = time.time()
+    if PAUSED.exists():
+        keep_awake(False)
+        time.sleep(5)
+        return
+    keep_awake(any(any((Q / d).glob("*.json")) for d in ("jobs", "finishing", "ready")))
+    try:
+        if run_jobs():  # 1) your image-review requests first
+            return
+    except InterruptedError:
+        log("⏸ paused during an image job — it will rerun")
+        return
+    fin, rdy = oldest("finishing"), oldest("ready")
+    if not fin and not rdy:
+        time.sleep(10)
+        return
+    phase, src = ("finish", fin[0]) if fin else ("stage", rdy[0])  # 2) finish reviewed videos, 3) prepare new ones
+    cur = Q / "producing" / src.name
+    shutil.move(str(src), cur)
+    (Q / "producing" / f"{cur.stem}.phase").write_text(phase)
+    try:
+        if phase == "stage":
+            nxt = stage(cur)
+            shutil.move(str(cur), Q / nxt / cur.name)
+            os.utime(Q / nxt / cur.name)
+        else:
+            finish(cur)
+            shutil.move(str(cur), Q / "done" / cur.name)
+    except InterruptedError:
+        shutil.move(str(cur), Q / ("finishing" if phase == "finish" else "ready") / cur.name)
+        log(f"⏸ paused during {cur.stem} — will continue from where it left off")
+    except Exception as e:
+        log_error(f"{phase} {cur.stem}", e)
+        tries = _read_json(ST / "retries.json", {})
+        first = (str(e).splitlines() or [""])[0][:200]
+        if tries.get(cur.stem, 0) < 1:  # transient trouble (network, timeout, memory) → one automatic retry
+            tries[cur.stem] = tries.get(cur.stem, 0) + 1
+            _write_json(ST / "retries.json", tries)
+            back = Q / ("finishing" if phase == "finish" else "ready") / cur.name
+            shutil.move(str(cur), back)
+            os.utime(back)  # back of the queue: other reels go first, the retry comes later
+            log(f"↻ {cur.stem} hit an error ({first}) — retrying once")
+        else:
+            shutil.move(str(cur), Q / "failed" / cur.name)
+            (Q / "failed" / f"{cur.stem}.errors.txt").write_text(str(e)[-4000:])
+            progress_done(cur.stem, "failed", phase=phase, error=first)
+            log(f"✗ failed {cur.stem}: {first}")
+    finally:
+        if not current.get("exiting"):
+            (Q / "producing" / f"{cur.stem}.phase").unlink(missing_ok=True)
 
 
 # ─────────────────────────── controls ───────────────────────────
@@ -2251,7 +2346,9 @@ def health(as_json=False, days=7, quiet=False):
         alerts.append(f"Art Director timed out {timeouts}× — Ollama overloaded?")
     if runs and len(by("dropped")) > max(2, len(runs) // 3):
         alerts.append("many reels dropped by the quality gate — ideas may be too hard to illustrate")
-    bad_qa = [r["slug"] for r in done if (r.get("qa") or {}).get("pass") is False]
+    latest = {r["slug"]: r for r in done}  # a re-render / requa supersedes older reports; deleted reels don't count
+    live = {h["slug"] for h in history() if (ROOT / h.get("file", "-")).exists()}
+    bad_qa = [s for s, r in latest.items() if s in live and (r.get("qa") or {}).get("pass") is False]
     if bad_qa:
         alerts.append(f"final QA flagged {len(bad_qa)} reel(s) — check before posting: {', '.join(bad_qa[-4:])}")
     if free_gb < 25:
@@ -2288,6 +2385,30 @@ def dash_pid():
     return _alive(DASH_PIDF, "dashboard.py")
 
 
+STALL_S = 3 * 3600  # no heartbeat this long = frozen (every heavy job beats every 5 s; the longest timeout is 2 h)
+
+
+def _unstick(pid):
+    """A frozen worker: kill it and skip the reel it was stuck on (second freeze) so the queue keeps moving."""
+    try:
+        plat.kill_tree(int(pid))
+    except Exception:
+        pass
+    PIDF.unlink(missing_ok=True)
+    tries = _read_json(ST / "retries.json", {})
+    for p in list((Q / "producing").glob("*.json")):
+        if tries.get(p.stem, 0) >= 1:
+            (Q / "producing" / f"{p.stem}.phase").unlink(missing_ok=True)
+            shutil.move(str(p), Q / "failed" / p.name)
+            (Q / "failed" / f"{p.stem}.errors.txt").write_text("the worker froze on this reel twice — skipped")
+            progress_done(p.stem, "failed", error="froze twice — skipped")
+            log(f"✗ skipped {p.stem}: the worker froze on it twice")
+        else:
+            tries[p.stem] = tries.get(p.stem, 0) + 1
+            log(f"🐕 worker froze on {p.stem} — restarting, it gets one more try")
+    _write_json(ST / "retries.json", tries)
+
+
 def watchdog():
     """Run every few minutes by launchd (`factory.py install-watchdog`): brings the dashboard, Ollama (Art Director)
     and the worker back after a crash, reboot or log-in, so the factory keeps producing for days unattended.
@@ -2307,6 +2428,10 @@ def watchdog():
             fixed.append("ollama")
     except Exception as e:
         log(f"🐕 watchdog: Ollama check failed: {e}")
+    pid, beat = worker_pid(), ST / "worker.beat"
+    if pid and beat.exists() and time.time() - beat.stat().st_mtime > STALL_S:
+        _unstick(pid)
+        fixed.append("worker (was frozen)")
     if not worker_pid():
         start_worker()
         fixed.append("worker")
@@ -2327,8 +2452,9 @@ def start_ollama():
                          **plat.detached())
 
 
-LAUNCH_LABEL = "ai.whatthef.factory-watchdog"
-WIN_TASK = "WhatTheFAI Factory Watchdog"
+LAUNCH_LABEL = "ai.contentfactory.watchdog"
+LEGACY_LABELS = ("ai.whatthef.factory-watchdog",)  # older installs — removed when the watchdog is (re)installed
+WIN_TASK = "Content Factory Watchdog"
 
 
 def install_watchdog():
@@ -2366,6 +2492,9 @@ def install_watchdog():
 </dict></plist>
 """)
     uid = os.getuid()
+    for old in LEGACY_LABELS:
+        subprocess.run(["launchctl", "bootout", f"gui/{uid}/{old}"], capture_output=True)
+        (plist.parent / f"{old}.plist").unlink(missing_ok=True)
     subprocess.run(["launchctl", "bootout", f"gui/{uid}/{LAUNCH_LABEL}"], capture_output=True)
     r = subprocess.run(["launchctl", "bootstrap", f"gui/{uid}", str(plist)], capture_output=True, text=True)
     print(f"🐕 watchdog {'installed' if r.returncode == 0 else 'FAILED: ' + r.stderr.strip()} ({plist})")
@@ -2382,9 +2511,9 @@ def uninstall_watchdog():
                        + "\n", text=True)
         print("🐕 watchdog removed")
         return
-    plist = pathlib.Path.home() / "Library" / "LaunchAgents" / f"{LAUNCH_LABEL}.plist"
-    subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{LAUNCH_LABEL}"], capture_output=True)
-    plist.unlink(missing_ok=True)
+    for label in (LAUNCH_LABEL,) + LEGACY_LABELS:
+        subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{label}"], capture_output=True)
+        (pathlib.Path.home() / "Library" / "LaunchAgents" / f"{label}.plist").unlink(missing_ok=True)
     print("🐕 watchdog removed")
 
 
@@ -2468,10 +2597,17 @@ def next_genres(n):
     print(json.dumps(genre_order(n), indent=1))
 
 
+def _brand_name():
+    import brandkit
+    b = brandkit.load()
+    return f"{b['name']} ({b['handle']})"
+
+
 def genre_order(n):
     """Genres in the order the brand needs them: the pillar furthest below its target share (brand.json) first,
     then the least-recently-used genre inside it."""
-    brand = json.loads((F / "brain" / "brand.json").read_text()) if (F / "brain" / "brand.json").exists() else {}
+    import brandkit
+    brand = brandkit.load()
     targets = brand.get("pillars", {})
     recent = (history() + [json.loads(p.read_text()) for d in ["ready", "proposed", "revise", "review", "finishing"]
                            for p in (Q / d).glob("*.json")])[-20:]
@@ -2541,7 +2677,7 @@ def chatgpt_prompt(n=10):
         sections.append(_brain_section("3a. Mythology"))
     sections.append(_brain_section("4. QA editor", stop_at="Then:"))
     playbook = "\n\n".join(s for s in sections if s)
-    parts = [f"""You are the idea writer for "what.the.f.ai", a faceless Instagram Reels page of mind-blowing, TRUE fact videos
+    parts = [f"""You are the idea writer for "{_brand_name()}", a faceless Instagram Reels page of mind-blowing, TRUE fact videos
 (25–40 seconds, real photos/footage + AI images, a narrator voice, on-screen text). A local program turns each idea you write
 into a finished video automatically, so every idea must be a complete, valid JSON "spec" that follows the rules below exactly.
 
@@ -2765,10 +2901,24 @@ if __name__ == "__main__":
         print("ok" if set_genre_enabled(a[2], a[1] == "on") else "unknown genre (or it would switch all off)")
     elif c == "carousel" and len(a) == 2:
         print(make_carousel(a[1])[1])
+    elif c == "requa" and len(a) >= 2:
+        for slug in a[1:]:
+            print(slug, json.dumps(requa(slug), ensure_ascii=False))
     elif c == "health":
         health("--json" in a, int(next((x for x in a[1:] if x.isdigit()), 7)))
     elif c == "cleanup":
         print(f"🧹 cleaned {janitor()} deleted reel(s)")
+    elif c == "brand":
+        import brandkit
+        if len(a) >= 3:
+            b = brandkit.set_brand(a[1], a[2], a[3] if len(a) > 3 else None, a[4] if len(a) > 4 else None)
+            print(f"✓ brand set: {b['name']} {b['handle']} · colour {b['accent']} · series tag “{b['series_tag']}”\n"
+                  f"  initials logos drawn in assets/brand/ — replace mark.png / badge.png / logo.png with your own art")
+        else:
+            b = brandkit.load()
+            print(json.dumps(b, indent=1, ensure_ascii=False))
+            if brandkit.is_default():
+                print('\n⚠ still the placeholder brand — run: factory.py brand "My Page" "@my.handle"')
     elif c == "set":
         set_setting(a[1], a[2])
         print(settings())
