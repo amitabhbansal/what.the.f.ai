@@ -379,7 +379,7 @@ def render(kind, spec, out, seconds=5.0, fps=30, ignore_pause=False):
     proj = out.parent / f".{out.stem}.infographic-project-{int(time.time() * 1000)}"
     try:
         build(kind, spec, proj, seconds)
-        factory.run_heavy(["npx", "--prefix", str(ROOT), "hyperframes", "render", "--quality", "high", "--fps", str(fps),
+        factory.run_heavy([factory.plat.NPX, "--prefix", str(ROOT), "hyperframes", "render", "--quality", "high", "--fps", str(fps),
                            "--output", "video.mp4", "--quiet"], cwd=proj, timeout=900, ignore_pause=ignore_pause)
         if not (proj / "video.mp4").exists():
             raise RuntimeError(f"infographic {kind}: render produced no video")

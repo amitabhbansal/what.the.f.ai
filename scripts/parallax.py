@@ -23,6 +23,12 @@ def depth_map(img, ignore_pause=False):
     out = img.parent / "depth" / f"{img.stem}.png"
     if out.exists() and out.stat().st_mtime >= img.stat().st_mtime:
         return out
+    if fx.engines.engine() != "mlx":  # Windows / Linux: Depth Anything V2 (ONNX) instead of Apple's Depth Pro
+        from heavylock import heavy_lock
+        out.parent.mkdir(exist_ok=True)
+        with heavy_lock(pausable=not ignore_pause):
+            fx.engines.depth_onnx(img, out)
+        return out
     made = img.with_name(f"{img.stem}_depth.png")  # where mflux-save-depth writes it
     made.unlink(missing_ok=True)
     fx.run_heavy([str(fx.MFLUX_BIN / "mflux-save-depth"), "--image-path", str(img)], cwd=img.parent, timeout=1800,

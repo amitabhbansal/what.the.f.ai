@@ -252,6 +252,13 @@ def system_health():
     disk_free_gb = disk.free / (1024 ** 3)
     mem = {"label": "RAM —", "level": "warn"}
     try:
+        if not fx.plat.IS_MAC:
+            pct = fx.plat.ram_used_pct()
+            if pct is None:
+                raise RuntimeError
+            free = fx.plat.ram_gb() * (100 - pct) / 100
+            mem = {"label": f"RAM {free:.1f} GB free", "level": "good" if pct < 78 else "warn" if pct < 90 else "bad"}
+            raise StopIteration
         total = int(subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True, timeout=2).strip())
         vm = subprocess.check_output(["vm_stat"], text=True, timeout=2)
         page_size = int(re.search(r"page size of (\d+) bytes", vm).group(1))
@@ -263,7 +270,7 @@ def system_health():
         free = vals.get("free", 0) + vals.get("inactive", 0) + vals.get("speculative", 0)
         pct_free = free / total if total else 0
         mem = {"label": f"RAM {free/(1024**3):.1f} GB free", "level": "good" if pct_free > .22 else "warn" if pct_free > .10 else "bad"}
-    except Exception:
+    except (Exception, StopIteration):
         pass
     val = {"disk": {"label": f"Disk {disk_free_gb:.0f} GB free", "level": "good" if disk_free_gb > 40 else "warn" if disk_free_gb > 15 else "bad"}, "mem": mem}
     _CACHE["sys"] = (now_ts(), val)
@@ -673,7 +680,7 @@ def insights_rows():
         m = d.get("metrics", {})
         awt = (m.get("ig_reels_avg_watch_time") or 0) / 1000
         dur = d.get("seconds") or 0
-        rows.append({"slug": slug, "kind": {"live": "footage"}.get(d.get("kind"), d.get("kind")), "title": d.get("title") or slug, "genre": d.get("genre", "?"), "views": m.get("views") or 0, "reach": m.get("reach") or 0, "avg_watch": awt, "watch_pct": (100 * awt / dur) if dur else None, "skip": m.get("reels_skip_rate"), "shares": m.get("shares") or 0, "saves": m.get("saved") or 0, "permalink": d.get("permalink"), "synced": d.get("synced")})
+        rows.append({"slug": slug, "kind": {"live": "footage"}.get(d.get("kind"), d.get("kind")), "title": d.get("title") or slug, "genre": d.get("genre", "?"), "views": m.get("views") or 0, "reach": m.get("reach") or 0, "avg_watch": awt, "watch_pct": (100 * awt / dur) if dur else None, "skip": m.get("reels_skip_rate"), "shares": m.get("shares") or 0, "saves": m.get("saved") or 0, "permalink": d.get("permalink"), "synced": d.get("synced"), "caption": d.get("caption") or ""})
     rows.sort(key=lambda r: (r["views"], r["shares"], r["saves"]), reverse=True)
     return rows
 
@@ -818,9 +825,8 @@ def render_genres():
 
 def pid_alive(pid):
     try:
-        os.kill(int(pid), 0)
-        return True
-    except (OSError, ValueError, TypeError):
+        return bool(fx.plat.pid_cmdline(int(pid)))
+    except (ValueError, TypeError):
         return False
 
 
@@ -850,7 +856,7 @@ def start_reel_post(slug):
     log = (fx.ST / "publishing"); log.mkdir(parents=True, exist_ok=True)
     with open(log / f"{slug}.log", "w") as fh:
         subprocess.Popen([fx.PY, str(fx.ROOT / "scripts" / "publish.py"), "reel", slug], cwd=fx.ROOT,
-                         stdout=fh, stderr=subprocess.STDOUT, start_new_session=True)
+                         stdout=fh, stderr=subprocess.STDOUT, **fx.plat.detached())
     return True, "Posting to Instagram… (about 1 minute — the card updates when it's live)"
 
 
@@ -930,7 +936,7 @@ def render_analytics():
         watch = "—" if r["watch_pct"] is None else f'{r["watch_pct"]:.0f}%'
         skip = "—" if r["skip"] is None else f'{float(r["skip"]):.1f}%'
         title = safe_link(r["permalink"]) if r.get("permalink") else E(r["title"])
-        tr.append(f'<tr><td><b>{E(r["title"][:90])}</b><div class="tiny muted">{kind_badge(r.get("kind"))} {E(r["slug"])} · {E(r["genre"])} · synced {E(str(r.get("synced") or ""))}</div></td><td><b>{r["views"]}</b><div class="bar"><i style="width:{int(100*r["views"]/max_views)}%"></i></div></td><td>{r["avg_watch"]:.1f}s<br><span class="tiny muted">{watch} watched</span></td><td>{skip}</td><td>{r["shares"]}</td><td>{r["saves"]}</td><td>{title}</td></tr>')
+        tr.append(f'<tr><td><b>{E(r["title"][:90])}</b>{f'<div class="tiny muted">IG: “{E(r["caption"][:90])}”</div>' if r.get("caption") and not r["slug"].startswith("ig-") else ""}<div class="tiny muted">{kind_badge(r.get("kind"))} {E(r["slug"])} · {E(r["genre"])} · synced {E(str(r.get("synced") or ""))}</div></td><td><b>{r["views"]}</b><div class="bar"><i style="width:{int(100*r["views"]/max_views)}%"></i></div></td><td>{r["avg_watch"]:.1f}s<br><span class="tiny muted">{watch} watched</span></td><td>{skip}</td><td>{r["shares"]}</td><td>{r["saves"]}</td><td>{title}</td></tr>')
     return '<div class="section-head"><div><h2>Analytics</h2><p>Sorted by views. Higher saves/shares usually mean topics worth repeating.</p></div></div><div class="card table-scroll"><table class="analytics-table"><tr><th>Reel</th><th>Views</th><th>Avg watch</th><th>Skip</th><th>Shares</th><th>Saves</th><th>Post</th></tr>' + "".join(tr) + '</table></div>'
 
 
@@ -1134,6 +1140,24 @@ def render_system_chips():
     return '<div class="card"><h3>Status chips</h3><div class="chips">' + ''.join(parts) + '</div></div>'
 
 
+def render_tier():
+    """Hardware tier: which AI models this computer runs (lite / standard / max)."""
+    try:
+        d = fx.engines.describe()
+    except Exception as e:
+        return f'<p class="muted small">Hardware tier unavailable: {E(str(e))}</p>'
+    feats = "".join(f'<li>{"✅" if v and v != "none installed" else "❌"} {E(k)}{": " + E(v) if isinstance(v, str) else ""}</li>'
+                    for k, v in d["features"].items())
+    btns = "".join(pform("set-tier", {"tier": t}, ("● " if t == d["tier"] else "") + fx.engines.TIERS[t]["label"]
+                         + (" (recommended)" if t == d["recommended"] else ""), "mid" if t == d["tier"] else "ghost",
+                         confirm=f"Switch to the {t} tier? Missing models must be downloaded first: python scripts/get_models.py --tier {t}")
+                   for t in fx.engines.TIERS)
+    return (f'<h3 style="margin-top:16px">💻 Hardware tier: {E(d["label"])}</h3><p class="muted small">{E(d["about"])}<br>'
+            f'This computer: {E(d["why"])} → recommended <b>{E(d["recommended"])}</b>. Art Director: {E(d["vlm"])}.</p>'
+            f'<ul class="small" style="margin:6px 0 10px;padding-left:18px">{feats}</ul><div class="actions">{btns}</div>'
+            f'<p class="tiny muted">After switching to a bigger tier, download its models: <code>python scripts/get_models.py --tier NAME</code> (or run the installer again).</p>')
+
+
 def render_controls():
     st = fx.settings(); review = st.get("image_review", "auto")
     restart = pform("restart-worker", {}, "↻ Restart worker", "ghost", confirm="Restart the worker process? The current step may be requeued.")
@@ -1142,7 +1166,7 @@ def render_controls():
                  else "you check every scene before a video is made.") + '</p>'
               + pform("set-review", {"mode": "manual" if review == "auto" else "auto"},
                       "Switch to 👤 manual review" if review == "auto" else "Switch to 🤖 automatic review", "mid"))
-    return f'<div class="card"><h3>Controls</h3><p class="subtitle">Image review is currently <b>{E(review)}</b>. Automatic means the Art Director only stops when unsure.</p><div class="actions">{restart}{toggle}</div><h3 style="margin-top:16px">Current settings</h3><pre class="settings-json">{E(json.dumps(st, indent=2, sort_keys=True))}</pre></div>'
+    return f'<div class="card"><h3>Controls</h3><p class="subtitle">Image review is currently <b>{E(review)}</b>. Automatic means the Art Director only stops when unsure.</p><div class="actions">{restart}{toggle}</div>{render_tier()}<h3 style="margin-top:16px">Current settings</h3><pre class="settings-json">{E(json.dumps(st, indent=2, sort_keys=True))}</pre></div>'
 
 
 ROADMAP = ROOT / "factory" / "brain" / "ROADMAP.json"
@@ -1444,6 +1468,8 @@ class H(BaseHTTPRequestHandler):
                     ok = fx.request_image_job(slug, int(idx), g("kind"), g("text")); msg = "Request queued" if ok else "Please type a prompt / search words first."
             elif action == "choose-video" and idx.isdigit():
                 ch = fx.choices(slug); cur = ch.get("%02d" % int(idx), {}); cur["video"] = None if cur.get("video") == g("cid") else g("cid"); ch["%02d" % int(idx)] = cur; fx._save_choices(slug, ch); msg = "Video choice updated"
+            elif action == "set-tier" and g("tier") in fx.engines.TIERS:
+                fx.engines.save_profile(tier=g("tier")); msg = f"Hardware tier set to {g('tier')} — restart the worker to apply"
             elif action == "set-review" and g("mode") in ("auto", "manual"):
                 fx.set_setting("image_review", g("mode")); msg = f"Image review set to {g('mode')}"
             elif action == "genre-toggle":
@@ -1478,7 +1504,7 @@ class H(BaseHTTPRequestHandler):
             elif action == "restart-worker":
                 pid = fx.worker_pid()
                 if pid:
-                    os.kill(pid, signal.SIGTERM)
+                    fx.plat.kill_tree(pid)
                     time.sleep(1.0)
                 new = fx.start_worker(); msg = f"Worker started ({new})"
             elif action == "move-queue":

@@ -15,8 +15,6 @@ import os, pathlib, sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import factory as fx  # noqa: E402
 
-EDIT_CMD = [str(fx.MFLUX_BIN / "mflux-generate-flux2-edit"), "--model", str(fx.ROOT / ".models" / "klein4b-q4"),
-            "--base-model", "flux2-klein-4b", "--steps", "4"]
 KEEP = ("Keep everything else exactly the same: same object, same position, size, camera angle, framing, background, "
         "lighting and colours. Photorealistic, no text.")
 
@@ -28,9 +26,8 @@ def edit(src, after, out, refs=(), seed=7, ignore_pause=False, extra=KEEP):
     k = min(1.0, 1280 / max(w, h))  # klein is fast and sharp up to ~1.3 MP; the video model downsizes anyway
     w, h = int(w * k), int(h * k)
     out = pathlib.Path(out)
-    fx.run_heavy(EDIT_CMD + ["--image-paths", str(src), *map(str, refs), "--prompt", f"{after}. {extra}".strip(),
-                             "--width", str(w - w % 16), "--height", str(h - h % 16), "--seed", str(seed),
-                             "--output", str(out)], timeout=1800, ignore_pause=ignore_pause)
+    fx.run_heavy(fx.engines.edit_cmd([src, *refs], f"{after}. {extra}".strip(), seed, w - w % 16, h - h % 16, out),
+                 timeout=1800 if fx.engines.engine() == "mlx" else 3600, ignore_pause=ignore_pause)
     if not out.exists():
         raise RuntimeError("image edit produced no file")
     return out
@@ -44,11 +41,9 @@ def morph(a, b, motion, out, frames=73, ignore_pause=False, audio=False):
     prompt = (f"{motion}. Time-lapse of one continuous change; the camera stays perfectly still; the object keeps "
               f"its exact shape and position; realistic, no morphing artifacts, no text.")
     try:
-        fx.run_heavy([str(fx.LTX), "generate", "--distilled", "--low-ram", "--model", str(fx.LTX_MODEL),
-                      "--image", str(a), "0", "1.0", "--image", str(b), "last", "1.0", "-p", prompt,
-                      "-H", fx.LTX_SIZE[0], "-W", fx.LTX_SIZE[1], "-f", str(frames), "--frame-rate", "24",
-                      *([] if audio else ["--no-audio"]), "-o", str(tmp)],
-                     env=dict(os.environ, HF_HUB_OFFLINE="1"), timeout=3600, ignore_pause=ignore_pause)
+        cmd, env, raw = fx.engines.video_job(a, prompt, tmp, frames, fx.LTX_SIZE[0], fx.LTX_SIZE[1], audio, end_img=b)
+        fx.run_heavy(cmd, env=env, timeout=3600 if fx.engines.engine() == "mlx" else 7200, ignore_pause=ignore_pause)
+        fx.engines.finish_video(raw, tmp, audio)
         if not fx._clip_ok(tmp):
             raise RuntimeError("video model produced an unreadable clip")
         tmp.replace(out)

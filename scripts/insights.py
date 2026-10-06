@@ -8,7 +8,8 @@ Setup (once):  .venv/bin/python scripts/insights.py setup <ACCESS_TOKEN>
    The Instagram account must be Professional (Creator or Business).
 Then:          .venv/bin/python scripts/insights.py sync      # fetch reels + metrics, match them to factory videos
                .venv/bin/python scripts/insights.py report    # what worked (used by the brain)
-Posts are matched to factory videos by caption, else by their cover frame (captions are often hand-written), and
+Posts are matched one-to-one to factory videos: posted from the dashboard → caption → cover frame (strict) → title
+words, never to a video newer than the post (unmatched posts stay "ig-<id>" with their own caption), and
 tagged "live" or "animated" so the two formats can be compared.
 The worker runs `sync` automatically every 6 hours when configured. The token is stored only on this Mac
 (factory/state/instagram.json, chmod 600).
@@ -96,7 +97,9 @@ def _norm(t):
 
 def _factory_videos():
     out = {}
-    for txt in (ROOT / "output").glob("**/*.txt"):
+    for txt in (ROOT / "output" / "factory").glob("*/*.txt"):
+        if txt.name.endswith(".carousel.txt"):
+            continue
         first = txt.read_text(errors="replace").strip().splitlines()[:1]
         if first:
             out[txt.stem] = _norm(first[0])
@@ -128,8 +131,8 @@ def _video_hashes():
     from PIL import Image
     cache = json.loads(FRAME_HASHES.read_text()) if FRAME_HASHES.exists() else {}
     vids = {}
-    for mp4 in sorted((ROOT / "output").glob("**/*.mp4"), key=lambda p: p.stat().st_mtime):
-        if "youtube" not in mp4.parts and not mp4.name.endswith(".broll.mp4"):
+    for mp4 in sorted((ROOT / "output" / "factory").glob("*/*.mp4"), key=lambda p: p.stat().st_mtime):
+        if not mp4.name.endswith(".broll.mp4"):
             vids[mp4.stem] = mp4
     for slug, mp4 in vids.items():
         key = f"{mp4.stat().st_size}:{int(mp4.stat().st_mtime)}"
@@ -139,24 +142,77 @@ def _video_hashes():
             subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(mp4), "-vf", "fps=2,scale=90:160",
                             f"{td}/%03d.png"], capture_output=True)
             hs = [_dhash(Image.open(p)) for p in sorted(pathlib.Path(td).glob("*.png"))]
+            hs = [h for h in hs if 12 <= bin(h).count("1") <= 52]  # flat / dark frames match anything — skip them
         cover = mp4.with_suffix(".cover.jpg")
         if cover.exists():
             hs.append(_dhash(Image.open(cover)))
         cache[slug] = {"key": key, "h": hs}
     FRAME_HASHES.write_text(json.dumps(cache))
-    return {s: v["h"] for s, v in cache.items() if s in vids}
+    _, hist = _factory_videos()
+    return {s: v["h"] for s, v in cache.items() if s in vids or s in hist}  # deleted reels stay matchable
 
 
 def _match_thumb(url, hashes):
+    """(slug, distance) of the one reel whose frames clearly match the post's cover, else (None, 99)."""
     import io
     from PIL import Image
     try:
         with urllib.request.urlopen(url, timeout=40) as r:
             h = _dhash(Image.open(io.BytesIO(r.read())))
     except Exception:
+        return None, 99
+    if not 12 <= bin(h).count("1") <= 52:
+        return None, 99
+    ranked = sorted((min(bin(h ^ x).count("1") for x in hs), s) for s, hs in hashes.items() if hs)
+    if not ranked or ranked[0][0] > 6 or (len(ranked) > 1 and ranked[1][0] - ranked[0][0] < 3):
+        return None, 99  # too far, or two reels look alike → don't guess
+    return ranked[0][1], ranked[0][0]
+
+
+STOP = set("the a an and or of to in on at for is are was were be it its this that these those with from by as you your "
+           "my our we they he she his her their what why how when who which not no yes can did does do just so than "
+           "into out up down over under one two send friend tag wait watch part about more most very really still".split())
+
+
+def _words(t):
+    return {w[:-1] if len(w) > 4 and w.endswith("s") else w for w in _norm(t).split() if len(w) >= 4 and w not in STOP}
+
+
+def _made_at(slug, hist):
+    """Earliest moment the reel can have been posted (start of the day it was finished, local time) — a post older
+    than its video can't be that video."""
+    import datetime
+    d = (hist.get(slug) or {}).get("date")
+    if not d:
         return None
-    best = min(((min(bin(h ^ x).count("1") for x in hs), s) for s, hs in hashes.items() if hs), default=(99, None))
-    return best[1] if best[0] <= 8 else None
+    try:
+        return datetime.datetime.fromisoformat(d).astimezone(datetime.timezone.utc)
+    except ValueError:
+        return None
+
+
+def _posted_ok(slug, m, hist):
+    import datetime
+    made = _made_at(slug, hist)
+    try:
+        when = datetime.datetime.strptime(m.get("timestamp", ""), "%Y-%m-%dT%H:%M:%S%z")
+    except ValueError:
+        return True
+    return made is None or when >= made
+
+
+def _match_words(cap, hist, taken):
+    """Unique factory reel sharing ≥2 meaningful words (title + slug) with the caption."""
+    cw = _words(cap)
+    if not cw:
+        return None
+    shared = sorted(((cw & (_words(h.get("title", "")) | _words(s.replace("-", " "))), s)
+                     for s, h in hist.items() if s not in taken), key=lambda x: len(x[0]), reverse=True)
+    if not shared or not shared[0][0] or (len(shared) > 1 and len(shared[0][0]) <= len(shared[1][0])):
+        return None
+    best, slug = shared[0]
+    # two shared words, or one long distinctive word (e.g. "goosebump") that no other reel shares
+    return slug if len(best) >= 2 or max(map(len, best)) >= 8 else None
 
 
 def kind_of(slug):
@@ -195,27 +251,49 @@ def sync():
                  limit=50).get("data", [])
     captions, hist = _factory_videos()
     data = json.loads(DATA.read_text()) if DATA.exists() else {}
-    known = {d.get("media_id"): s.removesuffix(".carousel") for s, d in data.items() if not s.startswith("ig-")}
-    for s in [s for s in data if s.endswith(".carousel")]:  # a reel matched via its carousel caption is the reel
-        data.setdefault(s.removesuffix(".carousel"), data.pop(s))
+    prev = {d.get("media_id"): s.removesuffix(".carousel") for s, d in data.items()
+            if not s.startswith("ig-") and d.get("match") in ("posted", "caption", "cover", "words")}
+    exact = {}
     try:  # reels posted from the dashboard are matched exactly
         for line in (ST / "published.jsonl").read_text().splitlines():
             r = json.loads(line)
             if r.get("type") == "reel" and r.get("media_id"):
-                known[r["media_id"]] = r["slug"]
+                exact[r["media_id"]] = r["slug"]
     except (OSError, ValueError):
         pass
-    hashes = None
-    n = 0
-    for m in media:
-        if m.get("media_product_type") != "REELS":
-            continue
+    reels = [m for m in media if m.get("media_product_type") == "REELS"]
+    # One post ↔ one reel. Strongest evidence first: posted from the dashboard → caption → previous checked match →
+    # cover frame → title words; and never a post that went up before its video existed.
+    match, taken = {}, set()
+
+    def claim(m, slug, how):
+        if slug and slug not in taken and m["id"] not in match and _posted_ok(slug, m, hist):
+            match[m["id"]] = (slug, how)
+            taken.add(slug)
+
+    for m in reels:
+        claim(m, exact.get(m["id"]), "posted")
+    for m in reels:
         cap = _norm(m.get("caption"))
-        slug = known.get(m["id"]) or next((s for s, c in captions.items() if c and cap.startswith(c[:60])), None)
-        if not slug and m.get("thumbnail_url"):
+        claim(m, next((s for s, c in captions.items() if c and cap.startswith(c[:60])), None), "caption")
+    for m in reels:
+        p = prev.get(m["id"])
+        if p and (_words(m.get("caption")) & (_words((hist.get(p) or {}).get("title", "")) | _words(p.replace("-", " ")))
+                  or data.get(p, {}).get("match") == "cover"):
+            claim(m, p, data.get(p, {}).get("match"))
+    hashes = None
+    for m in sorted(reels, key=lambda m: m.get("timestamp", "")):
+        if m["id"] not in match and m.get("thumbnail_url"):
             hashes = hashes if hashes is not None else _video_hashes()
-            slug = _match_thumb(m["thumbnail_url"], hashes)
-        slug = (slug or f"ig-{m['id']}").removesuffix(".carousel")
+            slug, _ = _match_thumb(m["thumbnail_url"], {k: v for k, v in hashes.items() if k not in taken})
+            claim(m, slug, "cover")
+    for m in reels:
+        if m["id"] not in match:
+            claim(m, _match_words(m.get("caption"), hist, taken), "words")
+    data = {s: d for s, d in data.items() if s.startswith("ig-") or d.get("media_id") not in {r["id"] for r in reels}}
+    n = 0
+    for m in reels:
+        slug, how = match.get(m["id"], (f"ig-{m['id']}", None))
         if not slug.startswith("ig-"):
             data.pop(f"ig-{m['id']}", None)
         met = _metrics(m["id"])
@@ -236,7 +314,8 @@ def sync():
         data[slug] = {"media_id": m["id"], "permalink": m.get("permalink"), "posted": m.get("timestamp"),
                       "title": h.get("title", (m.get("caption") or "")[:80]), "genre": h.get("genre", spec_genre),
                       "kind": kind_of(slug) if not slug.startswith("ig-") else ("live" if (m.get("timestamp") or "") < ANIM_START else "?"),
-                      "seconds": h.get("seconds"), "metrics": met, "synced": time.strftime("%Y-%m-%d %H:%M")}
+                      "seconds": h.get("seconds"), "metrics": met, "synced": time.strftime("%Y-%m-%d %H:%M"),
+                      "match": how, "caption": (m.get("caption") or "")[:160]}
         n += 1
     DATA.write_text(json.dumps(data, indent=1))
     print(f"✓ synced {n} reel(s)")

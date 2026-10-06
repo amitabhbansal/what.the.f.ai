@@ -3,6 +3,9 @@
   .venv/bin/python scripts/factory.py status [--json]   # what's running, queue depth, recent output
   .venv/bin/python scripts/factory.py stop             # pause everything (current heavy step is killed + requeued)
   .venv/bin/python scripts/factory.py resume           # unpause and start the worker if needed
+  .venv/bin/python scripts/factory.py doctor           # what this computer can do (tier, models, tools)
+  .venv/bin/python scripts/factory.py profile [lite|standard|max]   # show / set the hardware tier
+  (Windows: .venv\\Scripts\\python.exe instead of .venv/bin/python)
   .venv/bin/python scripts/factory.py validate FILE    # check a brain-written spec; good → queue/proposed, bad → queue/rejected
   .venv/bin/python scripts/factory.py chatgpt-prompt [N]   # prompt to paste into ChatGPT for N ideas (no Copilot needed)
   .venv/bin/python scripts/factory.py import FILE      # add ChatGPT's answer (FILE or - for stdin) → ideas awaiting approval
@@ -30,6 +33,7 @@ Heavy work runs strictly one-at-a-time (FLUX, LTX, render) so a 16 GB Mac stays 
 """
 import hashlib, io, json, os, re, signal, shutil, subprocess, sys, time, datetime, pathlib, threading, urllib.parse
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import engines, plat  # noqa: E402  which AI models this computer runs (tier) + OS helpers (macOS / Windows / Linux)
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 F = ROOT / "factory"
@@ -49,25 +53,20 @@ FORMATS = {"explainer", "myth-vs-fact", "x-explained-with-y", "quiz", "ranking",
 MAX_PENDING = 6
 OUT = ROOT / "output" / "factory"
 MUSIC = ROOT / "assets" / "music" / "norm"
-LTX = ROOT / ".tools" / "ltx-2-mlx" / ".venv" / "bin" / "ltx-2-mlx"
-LTX_MODEL = ROOT / ".models" / "ltx-2.5-q4"  # LTX-2.5 (gated on HF; bundles its own Gemma-4 text encoder)
-MFLUX_BIN = pathlib.Path.home() / ".venvs" / "mflux" / "bin"  # mflux 0.21
+LTX = engines.MLX_LTX  # MLX paths (Apple Silicon engine); other engines: see engines.py
+LTX_MODEL = engines.MLX_LTX_MODEL
+MFLUX_BIN = engines.MLX_MFLUX / "bin"
 # Image models, picked by the Oct-2026 bake-off on our own scene prompts (bakeoff/): Z-Image Turbo is the most
 # photographic and follows prompts best; Klein 4B is ~4x faster and gives a genuinely different second take.
 # (FLUX.1 schnell lost: fake signatures in corners, glossy AI look, ~160 s/image, peaked at 16 GB.)
-IMAGE_MODELS = [  # (id, label, command) — one candidate each per prompt; the Art Director picks
-    ("zimg", "Z-Image Turbo", lambda: [str(MFLUX_BIN / "mflux-generate-z-image-turbo"),
-                                       "--model", str(ROOT / ".models" / "zimage-4bit"), "--steps", "9"]),
-    ("klein", "FLUX.2 Klein 4B", lambda: [str(MFLUX_BIN / "mflux-generate-flux2"), "--model",
-                                          str(ROOT / ".models" / "klein4b-q4"), "--base-model", "flux2-klein-4b",
-                                          "--steps", "4"]),
-]
+# Which of them run (and on which engine — MLX on Apple Silicon, stable-diffusion.cpp elsewhere) is set by the
+# computer's tier: engines.image_models() / `factory.py profile`.
 GENRES = json.loads((F / "brain" / "genres.json").read_text()) if (F / "brain" / "genres.json").exists() else []
 THEMES = {"pastel", "editorial", "warm", "dark"}
 VOICES = {"af_heart", "af_nova", "af_sky", "am_adam", "am_michael", "bf_emma", "bf_isabella", "bm_george"}
 LAYOUTS = {None, "hook", "photo", "video", "trio", "countdown", "answer", "letter"}
 current = {"proc": None}
-PY = str(ROOT / ".venv" / "bin" / "python") if (ROOT / ".venv" / "bin" / "python").exists() else sys.executable
+PY = str(plat.venv_python(ROOT / ".venv")) if plat.venv_python(ROOT / ".venv").exists() else sys.executable
 
 
 def log(msg):
@@ -195,9 +194,7 @@ def _alive(pidfile, needle):
     unrelated process, which used to make the factory think its worker was still running)."""
     try:
         pid = int(pidfile.read_text())
-        os.kill(pid, 0)
-        cmd = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True, timeout=10).stdout
-        return pid if needle in cmd else None
+        return pid if needle in plat.pid_cmdline(pid) else None
     except Exception:
         return None
 
@@ -557,12 +554,9 @@ from heavylock import heavy_lock  # noqa: E402  one heavy GPU/RAM job at a time 
 
 
 def _caffeinate(pid):
-    """macOS no-sleep assertion (idle sleep; system sleep on AC) for as long as `pid` lives. Closing the lid still sleeps."""
-    try:
-        return subprocess.Popen(["caffeinate", "-i", "-s", "-w", str(pid)], stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except OSError:
-        return None
+    """No-sleep assertion for as long as `pid` lives (macOS caffeinate / Windows SetThreadExecutionState).
+    Closing a MacBook lid still sleeps."""
+    return plat.keep_awake(pid)
 
 
 _awake = {"p": None}
@@ -593,7 +587,8 @@ def _run_heavy(cmd, cwd=ROOT, env=None, timeout=None, ignore_pause=False):
         agents.unload()  # never share RAM between the vision model and FLUX / LTX / render
     except Exception:
         pass
-    p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                         encoding="utf-8", errors="replace", **plat.detached())
     current["proc"] = p
     caff = _caffeinate(p.pid)
     # monotonic = mach_absolute_time on macOS, which stops while the Mac sleeps: timeouts count awake time only
@@ -607,11 +602,11 @@ def _run_heavy(cmd, cwd=ROOT, env=None, timeout=None, ignore_pause=False):
                 break
             except subprocess.TimeoutExpired:
                 if PAUSED.exists() and not ignore_pause:
-                    os.killpg(p.pid, signal.SIGTERM)
+                    plat.kill_tree(p.pid)
                     p.wait()
                     raise InterruptedError
                 if timeout and time.monotonic() - start > timeout:
-                    os.killpg(p.pid, signal.SIGTERM)
+                    plat.kill_tree(p.pid)
                     p.wait()
                     raise RuntimeError(f"timeout after {timeout}s: {' '.join(map(str, cmd[:3]))}")
     finally:
@@ -771,7 +766,7 @@ def redo_scene(spec, i, why):
     log(f"  🤖 {slug}/{key}: re-picked {cid} ({score}/10)" + (f" + b-roll {vid}" if vid else ""))
 
 
-AI_VARIANTS = len(IMAGE_MODELS)  # one take per image model; the Art Director picks
+AI_VARIANTS = 2  # one take per image model (max 2; the tier decides — engines.image_models()); the Art Director picks
 
 
 def add_ai_candidate(slug, i, prompt, seed, style=None):
@@ -780,16 +775,18 @@ def add_ai_candidate(slug, i, prompt, seed, style=None):
     cd = gen_dir(slug) / "cand"
     cd.mkdir(parents=True, exist_ok=True)
     t = time.monotonic()
-    note(slug, f"🎨 generating {len(IMAGE_MODELS)} AI image takes for scene {i + 1} ("
-               + " + ".join(m[1] for m in IMAGE_MODELS) + ")")
+    models = engines.image_models()
+    if not models:
+        raise RuntimeError("no AI image model installed for this computer's tier (run the installer / get_models.py)")
+    note(slug, f"🎨 generating {len(models)} AI image take{'s' if len(models) > 1 else ''} for scene {i + 1} ("
+               + " + ".join(m[1] for m in models) + ")")
     made_n = 0
-    for k, (mid, label, cmd) in enumerate(IMAGE_MODELS):
+    for k, (mid, label) in enumerate(models):
         s_ = seed + 1000 * k
         out = cd / ("%02d-ai-%d.png" % (i, s_))
         out.unlink(missing_ok=True)
         try:
-            run_heavy([*cmd(), "--seed", str(s_), "--width", "640", "--height", "1136", "--low-ram",
-                       "--prompt", prompt, "--output", str(out)], timeout=900)
+            run_heavy(engines.image_cmd(mid, prompt, s_, 640, 1136, out), timeout=900 if engines.engine() == "mlx" else 2400)
         except InterruptedError:
             raise
         except Exception as e:  # one model failing must not cost the scene its other AI take
@@ -1102,10 +1099,10 @@ def _ltx(img, prompt, out, sound=None):
     tmp = out.with_name(out.stem + ".part.mp4")  # rename only when complete: a stopped worker never leaves a stub
     tmp.unlink(missing_ok=True)
     try:
-        run_heavy([str(LTX), "generate", "--distilled", "--low-ram", "--model", str(LTX_MODEL), "--image", str(img),
-                   "-p", f"{prompt}. Sound: {sound}" if sound else prompt, "-H", LTX_SIZE[0], "-W", LTX_SIZE[1], "-f", "73",
-                   "--frame-rate", "24", *([] if sound else ["--no-audio"]), "-o", str(tmp)],
-                  env=dict(os.environ, HF_HUB_OFFLINE="1"), timeout=3600)
+        cmd, env, raw = engines.video_job(img, f"{prompt}. Sound: {sound}" if sound else prompt, tmp, 73,
+                                          LTX_SIZE[0], LTX_SIZE[1], audio=bool(sound))
+        run_heavy(cmd, env=env, timeout=3600 if engines.engine() == "mlx" else 7200)
+        engines.finish_video(raw, tmp, audio=bool(sound))
         if not _clip_ok(tmp):
             raise RuntimeError("video model produced an unreadable clip")
         if sound:
@@ -1129,7 +1126,7 @@ RIFE = ROOT / ".tools" / "rife"
 
 
 def enhance_ready():
-    return (ESRGAN / "realesrgan-ncnn-vulkan").exists() and (RIFE / "rife-v4.6").exists()
+    return engines.enhance_ready()
 
 
 def _width(path):
@@ -1157,9 +1154,9 @@ def enhance_clip(clip):
     try:
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(clip), str(src / "%04d.png")], check=True, timeout=300)
         n = len(list(src.glob("*.png")))
-        run_heavy([str(RIFE / "rife-ncnn-vulkan"), "-i", str(src), "-o", str(mid), "-m", str(RIFE / "rife-v4.6"),
+        run_heavy([str(engines.rife()), "-i", str(src), "-o", str(mid), "-m", str(RIFE / "rife-v4.6"),
                    "-n", str(n * 2), "-f", "%04d.png"], timeout=900)
-        run_heavy([str(ESRGAN / "realesrgan-ncnn-vulkan"), "-i", str(mid), "-o", str(up), "-m", str(ESRGAN / "models"),
+        run_heavy([str(engines.esrgan()), "-i", str(mid), "-o", str(up), "-m", str(ESRGAN / "models"),
                    "-n", "realesr-animevideov3", "-s", "2", "-f", "png"], timeout=1800)
         if len(list(up.glob("*.png"))) < n * 2 - 2:
             raise RuntimeError("upscaler wrote too few frames")
@@ -1184,7 +1181,7 @@ ACE = ROOT / ".tools" / "acestep"
 
 
 def music_ready():
-    return (ACE / ".venv" / "bin" / "python").exists() and (ACE / "checkpoints" / "acestep-v15-turbo" / "model.safetensors").exists()
+    return engines.music_ready()
 
 
 def gen_music(spec):
@@ -1208,7 +1205,7 @@ def gen_music(spec):
         else:
             caption = (f"{spec.get('music', 'curious documentary underscore')}, instrumental background score under a "
                        "narrated short documentary, steady and unobtrusive, no vocals")
-        cmd = [str(ACE / ".venv" / "bin" / "python"), str(ROOT / "scripts" / "ace_music.py"), str(raw), caption,
+        cmd = [str(engines.ace_python()), str(ROOT / "scripts" / "ace_music.py"), str(raw), caption,
                str(secs), str(sum(map(ord, slug)) % 100000)]
         if lyrics:
             (gen_dir(slug) / "lyrics.txt").write_text(lyrics + "\n")
@@ -1530,8 +1527,8 @@ def parallax_stills(spec, gen, still, moving):
 
 
 def ltx_ready():
-    return LTX.exists() and all((LTX_MODEL / f).exists() for f in
-                                ("transformer-distilled.safetensors", "text_encoder.safetensors", "connector.safetensors"))
+    """AI video clips are on for this tier and the model is installed (MLX on Apple Silicon, sd.cpp elsewhere)."""
+    return engines.video_ready()
 
 
 def mv_cmd():
@@ -2074,7 +2071,7 @@ def worker():
     def bye(*_):
         if current["proc"]:
             try:
-                os.killpg(current["proc"].pid, signal.SIGTERM)
+                plat.kill_tree(current["proc"].pid)
             except Exception:
                 pass
         current["exiting"] = True  # keep producing/<slug>.phase so the next worker resumes the right phase
@@ -2162,7 +2159,7 @@ def start_worker():
         return worker_pid()
     logf = open(ST / "worker.out", "a")
     p = subprocess.Popen([PY, str(pathlib.Path(__file__)), "worker"], cwd=ROOT, stdout=logf, stderr=logf,
-                         stdin=subprocess.DEVNULL, start_new_session=True)
+                         stdin=subprocess.DEVNULL, **plat.detached())
     time.sleep(1.5)
     return p.pid
 
@@ -2302,7 +2299,7 @@ def watchdog():
     try:
         import agents
         if not agents.available():
-            subprocess.run(["open", "-ga", "Ollama"], capture_output=True, timeout=30)
+            start_ollama()
             for _ in range(12):
                 time.sleep(5)
                 if agents.available():
@@ -2317,10 +2314,40 @@ def watchdog():
         log(f"🐕 watchdog restarted: {', '.join(fixed)}" + (" (factory is paused — worker idles)" if PAUSED.exists() else ""))
 
 
+def start_ollama():
+    """Start the local Ollama server (the Art Director's model runtime) if it isn't running."""
+    if plat.IS_MAC:
+        subprocess.run(["open", "-ga", "Ollama"], capture_output=True, timeout=30)
+        return
+    exe = shutil.which("ollama")
+    if plat.IS_WIN and not exe:
+        exe = str(pathlib.Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Ollama" / "ollama.exe")
+    if exe and pathlib.Path(exe).exists():
+        subprocess.Popen([exe, "serve"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         **plat.detached())
+
+
 LAUNCH_LABEL = "ai.whatthef.factory-watchdog"
+WIN_TASK = "WhatTheFAI Factory Watchdog"
 
 
 def install_watchdog():
+    """Every 5 min (and after log-in): launchd on macOS, Task Scheduler on Windows, cron on Linux."""
+    if plat.IS_WIN:
+        pyw = plat.venv_bin(ROOT / ".venv", "pythonw")  # no console window flashing every 5 minutes
+        cmd = f'"{pyw if pyw.exists() else PY}" "{pathlib.Path(__file__).resolve()}" watchdog'
+        r = subprocess.run(["schtasks", "/Create", "/F", "/SC", "MINUTE", "/MO", "5", "/TN", WIN_TASK, "/TR", cmd],
+                           capture_output=True, text=True)
+        print(f"🐕 watchdog {'installed' if r.returncode == 0 else 'FAILED: ' + (r.stderr or r.stdout).strip()}"
+              f" (Task Scheduler → “{WIN_TASK}”)")
+        return
+    if not plat.IS_MAC:
+        line = f"*/5 * * * * cd '{ROOT}' && '{PY}' scripts/factory.py watchdog >> '{ST / 'watchdog.out'}' 2>&1"
+        cur = subprocess.run(["crontab", "-l"], capture_output=True, text=True).stdout
+        keep = [l for l in cur.splitlines() if "factory.py watchdog" not in l]
+        r = subprocess.run(["crontab", "-"], input="\n".join(keep + [line]) + "\n", text=True, capture_output=True)
+        print(f"🐕 watchdog {'installed (cron)' if r.returncode == 0 else 'FAILED: ' + r.stderr.strip()}")
+        return
     plist = pathlib.Path.home() / "Library" / "LaunchAgents" / f"{LAUNCH_LABEL}.plist"
     path = ":".join(["/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin", str(pathlib.Path.home() / ".local/bin"),
                      "/usr/bin", "/bin", "/usr/sbin", "/sbin"])
@@ -2345,6 +2372,16 @@ def install_watchdog():
 
 
 def uninstall_watchdog():
+    if plat.IS_WIN:
+        subprocess.run(["schtasks", "/Delete", "/F", "/TN", WIN_TASK], capture_output=True)
+        print("🐕 watchdog removed")
+        return
+    if not plat.IS_MAC:
+        cur = subprocess.run(["crontab", "-l"], capture_output=True, text=True).stdout
+        subprocess.run(["crontab", "-"], input="\n".join(l for l in cur.splitlines() if "factory.py watchdog" not in l)
+                       + "\n", text=True)
+        print("🐕 watchdog removed")
+        return
     plist = pathlib.Path.home() / "Library" / "LaunchAgents" / f"{LAUNCH_LABEL}.plist"
     subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{LAUNCH_LABEL}"], capture_output=True)
     plist.unlink(missing_ok=True)
@@ -2356,7 +2393,7 @@ def start_dashboard():
         return dash_pid()
     logf = open(ST / "dashboard.out", "a")
     p = subprocess.Popen([PY, str(ROOT / "scripts" / "dashboard.py")], cwd=ROOT, stdout=logf, stderr=logf,
-                         stdin=subprocess.DEVNULL, start_new_session=True)
+                         stdin=subprocess.DEVNULL, **plat.detached())
     time.sleep(1.5)
     return p.pid
 
@@ -2647,6 +2684,20 @@ if __name__ == "__main__":
         resume()
     elif c == "watchdog":
         watchdog()
+    elif c in ("profile", "doctor"):
+        if c == "profile" and len(a) > 1:
+            engines.save_profile(tier=a[1], engine=a[2] if len(a) > 2 else None)
+            print(f"✓ hardware tier set to {a[1]} — download its models with: python scripts/get_models.py --tier {a[1]}")
+        d = engines.describe()
+        print(f"Tier: {d['tier']} ({d['label']}) · engine {d['engine']}{' · ' + d['backend'] if d.get('backend') else ''}"
+              f"{'' if d['saved'] else ' (auto)'}\n  {d['about']}\n"
+              f"Recommended for this computer: {d['recommended']} — {d['why']}\nArt Director model: {d['vlm']}")
+        for k, v in d["features"].items():
+            print(f"  {'✅' if v and v != 'none installed' else '❌'} {k}" + (f": {v}" if isinstance(v, str) else ""))
+        if c == "doctor":
+            for tool in ("ffmpeg", "node", plat.NPX, "ollama", "git"):
+                print(f"  {'✅' if shutil.which(tool) else '❌'} {tool}")
+            print("  missing models? run: python scripts/get_models.py --check")
     elif c == "install-watchdog":
         install_watchdog()
     elif c == "uninstall-watchdog":

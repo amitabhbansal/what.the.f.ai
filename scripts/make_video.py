@@ -14,10 +14,11 @@ import json, os, re, shutil, subprocess, sys, pathlib, html
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+import plat  # noqa: E402
 SKILLS = pathlib.Path.home() / ".agents" / "skills"
 FE = SKILLS / "faceless-explainer" / "scripts"
 MEDIA = SKILLS / "media-use" / "scripts"
-ENV = dict(os.environ, HYPERFRAMES_PYTHON=str(ROOT / ".venv" / "bin" / "python"), HYPERFRAMES_SKIP_SKILLS="1",
+ENV = dict(os.environ, HYPERFRAMES_PYTHON=str(plat.venv_python(ROOT / ".venv")), HYPERFRAMES_SKIP_SKILLS="1",
            FFMPEG_ENCODE_TIMEOUT_MS="5400000")
 W, H = 1080, 1920
 SAFE_BOTTOM = 1574  # caption keep-out (0.83 × 1920 minus safety)
@@ -63,7 +64,7 @@ PAGE_VOICE = "am_michael"
 
 # ───────────── signature voice (opt-in per reel: spec "voice_engine": "signature") ─────────────
 SIGNATURE = ROOT / "assets" / "voice" / "signature.wav"
-MLX_PY = pathlib.Path.home() / ".venvs" / "mlx-audio" / "bin" / "python"
+MLX_PY = plat.venv_python(pathlib.Path.home() / ".venvs" / "mlx-audio")
 
 
 def _norm(t):
@@ -109,7 +110,7 @@ def _transcribe(wav, proj):
     """Whisper word timings for one line — same engine + model the media-use voice pipeline uses."""
     td = proj / ".transcribe"
     shutil.rmtree(td, ignore_errors=True)
-    r = run(["npx", "hyperframes", "transcribe", str(wav), "--model", "small.en", "--dir", str(td)], proj, check=False)
+    r = run([plat.NPX, "hyperframes", "transcribe", str(wav), "--model", "small.en", "--dir", str(td)], proj, check=False)
     try:
         words = json.loads((td / "transcript.json").read_text()) if r.returncode == 0 else []
     except (OSError, ValueError):
@@ -183,7 +184,7 @@ def prep(spec, proj):
     if PAGE_VOICE and spec.get("voice_engine", "kokoro") == "kokoro":
         spec["voice"] = PAGE_VOICE
     if not (proj / "hyperframes.json").exists():
-        run(["npx", "hyperframes", "init", str(proj), "--non-interactive", "--example=blank",
+        run([plat.NPX, "hyperframes", "init", str(proj), "--non-interactive", "--example=blank",
              "--resolution", "portrait", "--skill=faceless-explainer"], ROOT)
     fr = frames_of(spec)
     (proj / "capture" / "extracted").mkdir(parents=True, exist_ok=True)
@@ -844,7 +845,7 @@ def clean_cover(proj, cover, at=0.9):
     snap = (proj / "snapshots" / "cover").resolve()
     try:
         idx.write_text(orig.replace("</head>", '<style>#el-captions,[id$="-handle"]{display:none!important}</style></head>', 1))
-        r = run(["npx", "hyperframes", "snapshot", ".", "--at", str(at), "--no-end", "-o", str(snap)], proj, check=False)
+        r = run([plat.NPX, "hyperframes", "snapshot", ".", "--at", str(at), "--no-end", "-o", str(snap)], proj, check=False)
         png = next(snap.glob("frame-*.png"), None)
         if r.returncode != 0 or not png:
             return False
@@ -872,12 +873,12 @@ def sources_line(spec):
 
 
 def render(spec, proj):
-    r = run(["npx", "hyperframes", "check"], proj, check=False)
+    r = run([plat.NPX, "hyperframes", "check"], proj, check=False)
     errs = [l for l in r.stdout.splitlines() if "✗" in l]
     if r.returncode != 0:
         print("\n".join(errs[:20]))
         sys.exit(f"✗ check failed for {spec['slug']}")
-    run(["npx", "hyperframes", "render", "--skill=faceless-explainer", "--quality", "high", "--fps", str(fps_of(spec)),
+    run([plat.NPX, "hyperframes", "render", "--skill=faceless-explainer", "--quality", "high", "--fps", str(fps_of(spec)),
          "--output", "renders/video.mp4", "--quiet"], proj)
     dst = ROOT / "output" / f"{spec['slug']}.mp4"
     master(proj, proj / "renders" / "video.mp4", dst, sfx=is_cinema(spec), fps=fps_of(spec))

@@ -16,7 +16,19 @@ fi
 
 ARGS=()
 mkdir -p factory/state
-if [ ! -s factory/state/hf.token ]; then
+ram=$(( $(sysctl -n hw.memsize) / 1073741824 ))
+if [ "$ram" -ge 15 ]; then rec=3; elif [ "$ram" -ge 12 ]; then rec=2; else rec=1; fi
+cat <<EOF
+
+Which setup fits this Mac? (it has ${ram} GB of memory — option ${rec} is recommended)
+  1) Lite      8 GB Macs  · AI pictures + stock photos/footage · ~12 GB download
+  2) Standard  12 GB+     · + the best picture model + AI music  · ~30 GB download
+  3) Max       16 GB+     · + moving AI video clips              · ~60 GB download (needs a free Hugging Face token)
+EOF
+read -r -p "Type 1, 2 or 3 and press Enter [${rec}]: " pick
+case "${pick:-$rec}" in 1) TIER=lite ;; 2) TIER=standard ;; *) TIER=max ;; esac
+ARGS+=(--tier "$TIER")
+if [ "$TIER" = max ] && [ ! -s factory/state/hf.token ]; then
   cat <<'EOF'
 
 The AI video model (LTX-2.5, makes moving AI clips) needs a free Hugging Face token:
@@ -24,9 +36,9 @@ The AI video model (LTX-2.5, makes moving AI clips) needs a free Hugging Face to
   2. Open https://huggingface.co/dgrauet/ltx-2.5-mlx-q4 and click "Agree and access repository"
   3. Open https://huggingface.co/settings/tokens → Create new token → type "Read" → Create → copy it (starts with hf_)
 EOF
-  read -r -p "Paste the token here (or just press Enter to skip the AI video model): " tok
+  read -r -p "Paste the token here (or just press Enter to install Standard instead): " tok
   if [ -n "$tok" ]; then printf '%s' "$tok" > factory/state/hf.token && chmod 600 factory/state/hf.token
-  else ARGS+=(--no-video-model); echo "OK — skipping the AI video model (reels use stock footage + photos)."; fi
+  else ARGS=(--tier standard); echo "OK — installing Standard (no AI video clips; reels use stock footage + moving photos)."; fi
 fi
 
 ./setup.sh "${ARGS[@]}"

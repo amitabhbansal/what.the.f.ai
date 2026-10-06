@@ -21,8 +21,7 @@ import factory  # noqa: E402
 from PIL import Image  # noqa: E402
 
 ROOT = factory.ROOT
-ZIMG = factory.IMAGE_MODELS[0][2]
-ESRGAN = ROOT / ".tools" / "realesrgan" / "realesrgan-ncnn-vulkan"
+ESRGAN = factory.engines.esrgan()
 WORLD_W, WORLD_H, PAD = 2240, 1920, 800  # pad: room below the surface so wide shots can lift it above the captions
 import anim_templates  # noqa: E402
 
@@ -47,8 +46,10 @@ MANUAL = {"on": True}  # CLI one-offs run even while the factory is paused; fact
 
 def zimage(prompt, out, w, h, seed):
     pathlib.Path(out).unlink(missing_ok=True)  # the CLI writes <name>_1.png instead of overwriting
-    factory.run_heavy([*ZIMG(), "--seed", str(seed), "--width", str(w), "--height", str(h), "--low-ram",
-                       "--prompt", prompt, "--output", str(out)], timeout=1500, ignore_pause=MANUAL["on"])
+    ids = [m for m, _ in factory.engines.image_models()]
+    mid = "zimg" if "zimg" in ids else (ids[0] if ids else "zimg")
+    factory.run_heavy(factory.engines.image_cmd(mid, prompt, seed, w, h, out),
+                      timeout=1500 if factory.engines.engine() == "mlx" else 3000, ignore_pause=MANUAL["on"])
 
 
 def prop_def(v):

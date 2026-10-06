@@ -11,7 +11,11 @@ import base64, json, pathlib, subprocess, tempfile, urllib.request
 
 from heavylock import heavy_lock
 OLLAMA = "http://127.0.0.1:11434"
-MODEL = "qwen3-vl:8b-instruct"
+try:
+    import engines
+    MODEL = engines.vlm()  # by hardware tier: 8b (standard / max) or 4b (lite)
+except Exception:
+    MODEL = "qwen3-vl:8b-instruct"
 ACCEPT = 7      # auto-accept a candidate at or above this score
 GOOD_ENOUGH = 5  # below this the scene is flagged for the human
 

@@ -511,7 +511,9 @@ def _detect_via_heavy(image: Path, phrase: str, cache: Path) -> dict[str, Any]:
     if cached:
         cached["cached"] = True
         return cached
-    vision_py = Path.home() / ".venvs" / "vision" / "bin" / "python"
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import plat  # type: ignore
+    vision_py = plat.venv_python(Path.home() / ".venvs" / "vision")
     if not vision_py.exists():
         raise RuntimeError(f"Vision venv not found at {vision_py}")
     sys.path.insert(0, str(ROOT / "scripts"))

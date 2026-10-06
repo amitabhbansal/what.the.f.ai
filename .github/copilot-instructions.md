@@ -4,6 +4,18 @@ This folder runs an autonomous short-video factory (free, local stack: HyperFram
 FLUX.2 Klein images + LTX-2.5 motion clips, ideas/research by a scheduled Copilot agent). Install with `./setup.sh`
 (see README.md); `./setup.sh --check` shows what is missing.
 
+## Platforms, tiers, onboarding
+
+- Runs on macOS Apple Silicon (MLX: mflux, ltx-2-mlx) and Windows/Linux (stable-diffusion.cpp GGUF + Depth Anything
+  V2 ONNX). `scripts/plat.py` = OS helpers (venv paths, `NPX`, detached spawn, kill_tree, RAM/GPU, keep-awake);
+  `scripts/engines.py` = tiers (`lite`/`standard`/`max`, saved in `factory/state/profile.json`) + per-engine model
+  commands; `scripts/get_models.py` = cross-platform downloader (`--list`, `--check`, `--recommend`, `--tier`).
+  Installers: Mac `Install.command`/`setup.sh --tier`, Windows `Install.bat` → `setup.ps1` (winget). The Windows
+  path is untested on real hardware. `factory.py doctor` = computer/tier/features; `factory.py profile <tier>`.
+- `AI_ASSISTANT_PROMPT.md` is the paste-in onboarding prompt for any LLM — keep it current when commands change.
+- Analytics matching (`insights.py sync`): one-to-one, priority published.jsonl → caption → previous match →
+  strict cover hash → title words; a post can't predate its video.
+
 ## When the user says "set up the automations" (fresh machine)
 
 Read `factory/brain/automations.json` and, for each entry, check `listAutomations` first (skip names that already

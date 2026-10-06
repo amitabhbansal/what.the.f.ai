@@ -4,36 +4,76 @@ A free, fully local machine that **researches, writes, illustrates, voices and r
 [@what.the.f.ai](https://instagram.com/what.the.f.ai) — weird animals, space and history facts, 30–40 seconds each.
 
 - **You only do 3 things:** approve ideas, (optionally) glance at images, post the finished reels.
-- **Costs nothing.** Everything runs on your Mac. Ideas come from a scheduled GitHub Copilot agent **or** from
-  ChatGPT (free account works) — see [Ideas from ChatGPT](#-ideas-from-chatgpt-no-copilot-needed).
+- **Costs nothing.** Everything runs on your own computer (**Mac or Windows**). Ideas come from a scheduled GitHub
+  Copilot agent **or** from ChatGPT (free account works) — see [Ideas from ChatGPT](#-ideas-from-chatgpt-no-copilot-needed).
 - **Brain:** an AI researches topics on the web and writes fact-checked scripts (you approve every idea).
-- **Factory:** your Mac finds real photos + stock footage, makes AI images/clips when needed, judges every
+- **Factory:** your computer finds real photos + stock footage, makes AI images/clips when needed, judges every
   visual with a local vision AI, records the voiceover and renders a branded 1080×1920 reel.
+- **Stuck?** Paste [AI_ASSISTANT_PROMPT.md](AI_ASSISTANT_PROMPT.md) into ChatGPT, Claude (Claude Code), Gemini or
+  Copilot — it explains this whole project to the AI so it can help you step by step.
 
 ---
 
 ## ✅ What you need
 
-| | |
-|---|---|
-| Computer | Mac with **Apple Silicon** (M1–M5), **16 GB RAM** recommended |
-| Disk | **~50 GB free** (or ~22 GB without the AI video model) |
-| Accounts | GitHub (Copilot optional — [ChatGPT can write the ideas](#-ideas-from-chatgpt-no-copilot-needed)), VS Code + Copilot extension only if you use Copilot |
-| Free keys | Pixabay API key (2 min, strongly recommended) · Instagram token (optional, for analytics) |
-| Time | ~10 min of clicks + 30–90 min of downloads (runs by itself) |
+| | Mac | Windows |
+|---|---|---|
+| Computer | Apple Silicon (M1–M5) | Windows 10/11, 64-bit |
+| Memory | 8 GB works (Lite) · **16 GB recommended** | 8 GB works (Lite) · 16 GB + 6 GB GPU (Standard) · 32 GB + 12 GB NVIDIA GPU (Max) |
+| Disk free | 15 GB (Lite) · 35 GB (Standard) · 65 GB (Max) | 15 GB (Lite) · 35 GB (Standard) · 70 GB (Max) |
+| Free keys | Pixabay API key (2 min, strongly recommended) · Hugging Face token (Max only) · Instagram token (optional, analytics) | same |
+| Time | ~10 min of clicks + 30–120 min of downloads (runs by itself) | same |
+
+Intel Macs are not supported (the AI models need Apple Silicon). Linux works like Windows (`get_models.py`), without an installer.
+
+### 🎚 Pick a tier — the installer recommends one for your computer
+
+| Tier | Good for | What you get | Download |
+|---|---|---|---|
+| **Lite** | 8 GB laptops, no graphics card | AI pictures (FLUX.2 Klein), real photos + stock footage, moving-photo camera moves, voice, stock music, small Art Director | ~11 GB |
+| **Standard** | 12–16 GB Mac · PC with 16 GB RAM + 6 GB GPU | + the most photographic AI pictures (Z-Image), original AI music, full-size Art Director | ~27–30 GB |
+| **Max** | 16 GB+ Mac · PC with 32 GB RAM + 12 GB NVIDIA GPU | + moving AI video clips (LTX-2.5) with 48 fps smoothing + sharpening | ~55–60 GB |
+
+All tiers make complete reels — lower tiers just lean more on real stock footage. Change it any time:
+dashboard → **System** → *Hardware tier*, or `factory.py profile standard` then re-run the installer to download
+what's missing. `factory.py doctor` shows your computer, your tier and which features are ready.
+
+### 📦 Models that get downloaded
+
+| Model | Used for | Size | Tier | Minimum |
+|---|---|---|---|---|
+| Kokoro 82M (ONNX) | narration voice | 0.3 GB | all | any CPU |
+| FLUX.2 Klein 4B (4-bit) | AI pictures + picture edits (before/after, robot) | ~5 GB | all | 8 GB RAM; GPU optional (slow on CPU) |
+| Qwen3-VL 4B (Ollama) | Art Director (judges every image/clip) | 3.3 GB | lite | 8 GB RAM |
+| Qwen3-VL 8B (Ollama) | Art Director, sharper judgement | 6.1 GB | standard, max | 12 GB RAM |
+| Z-Image Turbo (4-bit) | most photographic AI pictures | ~6–7 GB | standard, max | 12 GB RAM / 6 GB VRAM |
+| ACE-Step 1.5 turbo | original background music | ~7 GB | standard, max | 12 GB RAM / 6 GB VRAM |
+| LTX-2.5 22B distilled (4-bit) | AI video clips | 28 GB (Mac) · 33 GB (Win) | max | 16 GB Apple Silicon · 12 GB NVIDIA VRAM + 32 GB RAM |
+| Real-ESRGAN + RIFE | sharpen + smooth AI clips | 0.1 GB | max | any GPU (Vulkan) |
+| Depth Pro (Mac) / Depth Anything V2 (Win) | 3D camera moves on photos | bundled / 0.1 GB | all | any |
+| Chatterbox Turbo (Mac only, optional) | cloned "signature" voice | 1 GB | standard, max | Apple Silicon |
+
+On Mac the models run with Apple's MLX; on Windows/Linux with [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp)
+(NVIDIA CUDA, AMD/Intel Vulkan, or CPU — picked automatically). Full list on your machine: `get_models.py --list`.
+
+> ⚠️ **Windows honesty note:** the Windows installer and engines are new and have **not yet been tested on a real
+> Windows PC**. Everything is designed to fall back gracefully (stock footage, stock music), and the AI video
+> clips through stable-diffusion.cpp are the least proven part. If something breaks, paste the red error plus
+> [AI_ASSISTANT_PROMPT.md](AI_ASSISTANT_PROMPT.md) into an AI chat.
 
 ---
 
-## 👶 Easiest install — no Terminal skills needed
+## 🍎 Install on Mac — no Terminal skills needed
 
 1. On GitHub (logged in — the repo is private) open this repo → green **Code** button → **Download ZIP**. Double-click the ZIP in *Downloads* to
    unpack it, and move the folder somewhere permanent (e.g. your *Documents* folder).
 2. Open the folder and **double-click `Install.command`**.
    - If macOS says it *"cannot be opened because it is from an unidentified developer"*: **right-click** it →
      **Open** → **Open**. (Only needed once per file.)
-   - A black Terminal window opens and guides you: it may ask for your **Mac password** (typing shows nothing —
-     that's normal), a **Hugging Face token** (press Enter to skip) and a **Pixabay key** (press Enter to skip;
-     see [Free keys](#-free-keys) for both). Then it downloads everything by itself — 30–90 minutes.
+   - A black Terminal window opens and guides you: it shows the **recommended tier** for your Mac (type 1, 2 or 3
+     — or just press Enter), may ask for your **Mac password** (typing shows nothing — that's normal), a
+     **Hugging Face token** (Max only; press Enter to install Standard instead) and a **Pixabay key** (press
+     Enter to skip; see [Free keys](#-free-keys)). Then it downloads everything by itself — 30–90 minutes.
    - If it stops with a red error line, fix that one thing and double-click `Install.command` again; it carries
      on where it stopped.
 3. When it says **✓ Installed and running**, the dashboard opens in your browser: **http://127.0.0.1:8765**
@@ -42,6 +82,31 @@ A free, fully local machine that **researches, writes, illustrates, voices and r
 
 Afterwards: **`Start Factory.command`** starts it again (e.g. after a restart) and opens the dashboard,
 **`Stop Factory.command`** pauses it. Everything else happens in the dashboard.
+
+---
+
+## 🪟 Install on Windows — no command-line skills needed
+
+1. On GitHub (logged in) open this repo → green **Code** button → **Download ZIP**. In *Downloads*, right-click
+   the ZIP → **Extract All…** → choose a short path such as `C:\what.the.f.ai` (avoid OneDrive-synced folders —
+   the models are big).
+2. Open the folder and **double-click `Install.bat`**.
+   - If Windows shows *"Windows protected your PC"*: click **More info** → **Run anyway**.
+   - A blue/black window opens. It installs Git, FFmpeg, Node.js, uv and Ollama with **winget** (click **Yes**
+     if Windows asks for permission), then shows your PC's **recommended tier** — type 1, 2 or 3 or press Enter.
+   - **Max** asks for a free **Hugging Face token** (see [Free keys](#-free-keys)); press Enter to install
+     Standard instead. It also asks for an optional **Pixabay key**.
+   - Downloads take 30–120 minutes. If it stops with a red error, run `Install.bat` again — it resumes.
+   - "winget is missing"? Install **App Installer** from the Microsoft Store, then try again.
+3. When it says **Done!**, the dashboard opens in your browser: **http://127.0.0.1:8765** (bookmark it).
+4. Power settings: **Settings → System → Power** → *When plugged in, put my device to sleep after* → **Never**
+   (the factory works overnight).
+5. Get your first ideas: Dashboard → **💡 Ideas** → **🤖 Get ideas from ChatGPT**.
+
+Afterwards: **`Start Factory.bat`** starts it again and opens the dashboard, **`Stop Factory.bat`** pauses it.
+A Windows scheduled task ("WhatTheFAI Factory Watchdog") restarts it automatically after a reboot or crash.
+Check the install any time: `powershell -ExecutionPolicy Bypass -File setup.ps1 -Check`.
+On Windows, commands in this README that start with `.venv/bin/python` become `.venv\Scripts\python.exe`.
 
 ---
 
@@ -78,9 +143,9 @@ Terminal alternative: `.venv/bin/python scripts/factory.py chatgpt-prompt 10` pr
 
 ---
 
-## 🚀 Install on a new Mac with Terminal (copy–paste, one step at a time)
+## 🚀 Install on Mac with Terminal (copy–paste, one step at a time)
 
-Prefer the [double-click install](#-easiest-install--no-terminal-skills-needed) above. This is the same thing by hand.
+Prefer the [double-click install](#-install-on-mac--no-terminal-skills-needed) above. This is the same thing by hand.
 Open the **Terminal** app and paste each block.
 
 **1. Install Homebrew** (skip if `brew --version` already works):
@@ -104,9 +169,10 @@ cd ~/what.the.f.ai
 ```bash
 ./setup.sh
 ```
-- Takes 30–90 minutes, mostly downloading ~45 GB of AI models. You can leave it running.
+- It picks the tier for your Mac automatically (choose one with `./setup.sh --tier lite|standard|max`).
+- Takes 30–90 minutes, mostly downloading AI models (~12–55 GB by tier). You can leave it running.
 - At the end it asks for your **Pixabay key** — see [Free keys](#-free-keys) (or press Enter and add it later).
-- Short on disk or RAM? Use `./setup.sh --no-video-model` (reels then use stock footage + photos only).
+- Short on disk or RAM? Use `./setup.sh --tier standard` (no AI video clips) or `--tier lite`.
 - Check what's installed any time: `./setup.sh --check`
 
 **5. Start the factory:**
@@ -137,11 +203,13 @@ Copilot creates two scheduled automations: **Content Factory Brain** (hourly, pr
    printf '%s' 'YOUR_KEY' > factory/state/pixabay.key
    ```
 
-### Hugging Face (AI video model) — 3 minutes
+### Hugging Face (AI video model, Max tier only) — 3 minutes
 1. Create a free account at **https://huggingface.co** and open **https://huggingface.co/dgrauet/ltx-2.5-mlx-q4**
-   → click **Agree and access repository** (accepts the LTX-2.5 licence; approval is instant).
+   (Mac) or **https://huggingface.co/Lightricks/LTX-2.5** (Windows) → click **Agree and access repository**
+   (accepts the LTX-2.5 licence; approval is instant).
 2. **https://huggingface.co/settings/tokens** → **Create new token** → type **Read** → **Create** → copy it (`hf_…`).
-3. Save it (it stays on your Mac, never in git):
+3. The installers ask for it and save it. By hand (it stays on your computer, never in git) — on Windows just put the
+   token in a text file `factory\state\hf.token`:
    ```bash
    printf '%s' 'hf_YOUR_TOKEN' > factory/state/hf.token && chmod 600 factory/state/hf.token
    ```
@@ -250,6 +318,9 @@ Copilot Strategist (daily) reads Instagram analytics → steers the next ideas
 .venv/bin/python scripts/factory.py import answer.txt  # add ChatGPT's answer (checked → ideas awaiting approval)
 .venv/bin/python scripts/insights.py report       # Instagram performance table + live vs animated comparison
 .venv/bin/python scripts/factory.py health        # monitoring: outcomes, timings, sources, errors, alerts
+.venv/bin/python scripts/factory.py doctor        # your computer, tier, engine and which features are ready
+.venv/bin/python scripts/factory.py profile max   # switch tier (lite|standard|max), then re-run the installer
+.venv/bin/python scripts/get_models.py --list     # every model, its size and tier
 ```
 
 ---
@@ -270,7 +341,10 @@ factory/state/coverr.key      output/            (finished reels, optional)
 
 | Problem | Fix |
 |---|---|
-| Anything looks wrong | `./setup.sh --check` — then re-run `./setup.sh` or double-click `Install.command` (it only installs what's missing) |
+| Not sure what to do | Paste [AI_ASSISTANT_PROMPT.md](AI_ASSISTANT_PROMPT.md) into ChatGPT / Claude / Gemini, then describe the problem |
+| Computer too slow / out of memory | Pick a lower tier: dashboard → System → *Hardware tier*, or `factory.py profile lite` |
+| Windows: a step failed | Run `Install.bat` again (it resumes); open a **new** window if a tool was "not found" right after installing it |
+| Anything looks wrong | `factory.py doctor` · `./setup.sh --check` — then re-run `./setup.sh` or double-click `Install.command` (it only installs what's missing) |
 | "Install.command can't be opened" | Right-click it → **Open** → **Open** (macOS asks once for downloaded files) |
 | ChatGPT ideas all rejected | Use the **📋 Copy the fix-up message** button and paste it into the same ChatGPT chat; make sure Search is on so sources are real |
 | Dashboard won't open | `.venv/bin/python scripts/factory.py dashboard` |
